@@ -7,6 +7,60 @@
 import { countDueWords, getQuestionModesSummary } from './storage.js';
 import { SRS_CONFIG } from './srs.js';
 
+/**
+ * Escapes HTML special characters to safely interpolate dataset text into templates.
+ */
+export function escapeHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Renders target word extra English definitions, synonyms, and antonyms for feedback panels.
+ */
+function renderWordRelationsHtml(targetWord) {
+  if (!targetWord) return '';
+  const extraDefs = Array.isArray(targetWord.definitions) ? targetWord.definitions.slice(1) : [];
+  const synonyms = Array.isArray(targetWord.synonyms) ? targetWord.synonyms : [];
+  const antonyms = Array.isArray(targetWord.antonyms) ? targetWord.antonyms : [];
+
+  if (extraDefs.length === 0 && synonyms.length === 0 && antonyms.length === 0) {
+    return '';
+  }
+
+  return `
+    <div class="flashcard-tags-row" style="margin-top: 10px; margin-bottom: 10px;">
+      ${extraDefs.length > 0 ? `
+        <div class="flashcard-tag-group">
+          <span class="flashcard-tag-label">Nghĩa phụ:</span>
+          <span style="font-size: 12.5px; color: var(--text-muted);">${extraDefs.map((d) => escapeHtml(d)).join(' &bull; ')}</span>
+        </div>
+      ` : ''}
+      ${synonyms.length > 0 ? `
+        <div class="flashcard-tag-group">
+          <span class="flashcard-tag-label">Đồng nghĩa:</span>
+          <div class="flashcard-tag-pills">
+            ${synonyms.map((s) => `<span class="tag-pill tag-syn">${escapeHtml(s)}</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+      ${antonyms.length > 0 ? `
+        <div class="flashcard-tag-group">
+          <span class="flashcard-tag-label">Trái nghĩa:</span>
+          <div class="flashcard-tag-pills">
+            ${antonyms.map((a) => `<span class="tag-pill tag-ant">${escapeHtml(a)}</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 // Clean SVG icon definitions (Strictly no emojis)
 export const ICONS = {
   streak: `<svg class="svg-icon streak-icon" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
@@ -865,7 +919,7 @@ export function renderOverviewDashboard({
             <span class="kpi-value" style="color: var(--success-border);">${masteredCount}</span>
             <span class="kpi-subval">từ vựng</span>
           </div>
-          <div class="kpi-subtext">Chu kỳ nhớ dài hạn (3 - 7 ngày)</div>
+          <div class="kpi-subtext">Chu kỳ nhớ dài hạn (2 - 7 ngày)</div>
         </div>
 
         <div class="kpi-card">
@@ -1054,19 +1108,19 @@ export function renderOverviewDashboard({
           <div class="leitner-level-card card-l3">
             <div class="leitner-level-title">
               <span>Level 3 &bull; Củng cố sâu</span>
-              <span class="leitner-level-interval">SRS: 3 ngày</span>
+              <span class="leitner-level-interval">SRS: 48 giờ</span>
             </div>
             <div class="leitner-level-count">${level3Count} <span style="font-size: 12px; font-weight: 500; color: var(--text-muted);">(${Math.round((level3Count / totalWords) * 100)}%)</span></div>
-            <div class="leitner-level-desc">Nhớ ổn định (2 lần đúng liên tiếp), chu kỳ ôn 3 ngày.</div>
+            <div class="leitner-level-desc">Chu kỳ ôn 48 giờ (2 ngày); đạt 3 lần đúng liên tiếp Fluent để lên Level 4.</div>
           </div>
 
           <div class="leitner-level-card card-l4">
             <div class="leitner-level-title">
               <span>Level 4 &bull; Thành thạo</span>
-              <span class="leitner-level-interval">SRS: 7 ngày</span>
+              <span class="leitner-level-interval">SRS: 96h / 7 ngày</span>
             </div>
             <div class="leitner-level-count">${level4Count} <span style="font-size: 12px; font-weight: 500; color: var(--text-muted);">(${Math.round((level4Count / totalWords) * 100)}%)</span></div>
-            <div class="leitner-level-desc">Trí nhớ dài hạn vững chắc (3 lần đúng liên tiếp).</div>
+            <div class="leitner-level-desc">Trí nhớ dài hạn (96 giờ đầu, gia hạn 168 giờ / 7 ngày sau mỗi lần ôn đúng).</div>
           </div>
         </div>
       </div>
@@ -1388,18 +1442,18 @@ export function renderGroupDashboard({
                 <tr>
                   <td>
                     <div class="table-word-cell">
-                      <span class="word-primary-text">${w.word}</span>
-                      <button class="icon-btn audio-btn" data-word="${w.word}" title="Phát âm (P)">
+                      <span class="word-primary-text">${escapeHtml(w.word)}</span>
+                      <button class="icon-btn audio-btn" data-word="${escapeHtml(w.word)}" title="Phát âm (P)">
                         ${ICONS.audio}
                       </button>
                     </div>
                   </td>
-                  <td><span class="pos-badge">${w.pos}</span></td>
+                  <td><span class="pos-badge">${escapeHtml(w.pos)}</span></td>
                   <td>
-                    <span class="gloss-text">${w.vi_gloss || (w.definitions && w.definitions[0]) || ''}</span>
+                    <span class="gloss-text">${escapeHtml(w.vi_gloss || (w.definitions && w.definitions[0]) || '')}</span>
                     ${w.mnemonic ? `
                       <div class="table-mnemonic-subtext" title="Mẹo nhớ & Gốc từ">
-                        <span class="mnemonic-bullet">💡</span> <span>${w.mnemonic}</span>
+                        <span class="mnemonic-bullet">Gợi ý:</span> <span>${escapeHtml(w.mnemonic)}</span>
                       </div>
                     ` : ''}
                   </td>
@@ -1551,19 +1605,19 @@ export function renderErrorNotebook({ vocabList, storageData, onStartErrorSessio
                   <tr>
                     <td>
                       <div class="table-word-cell">
-                        <span class="word-primary-text">${w.word}</span>
-                        <button class="icon-btn audio-btn" data-word="${w.word}">
+                        <span class="word-primary-text">${escapeHtml(w.word)}</span>
+                        <button class="icon-btn audio-btn" data-word="${escapeHtml(w.word)}">
                           ${ICONS.audio}
                         </button>
                       </div>
                     </td>
                     <td><span class="domain-tag">Group ${w.group}</span></td>
-                    <td><span class="pos-badge">${w.pos}</span></td>
+                    <td><span class="pos-badge">${escapeHtml(w.pos)}</span></td>
                     <td>
-                      <span class="gloss-text">${w.vi_gloss || (w.definitions && w.definitions[0]) || ''}</span>
+                      <span class="gloss-text">${escapeHtml(w.vi_gloss || (w.definitions && w.definitions[0]) || '')}</span>
                       ${w.mnemonic ? `
                         <div class="table-mnemonic-subtext" title="Mẹo nhớ & Gốc từ">
-                          <span class="mnemonic-bullet">💡</span> <span>${w.mnemonic}</span>
+                          <span class="mnemonic-bullet">Gợi ý:</span> <span>${escapeHtml(w.mnemonic)}</span>
                         </div>
                       ` : ''}
                     </td>
@@ -1774,9 +1828,9 @@ export function renderSpeedMatchQuestion({
             ${question.leftWords
               .map(
                 (w) => `
-              <div class="speed-match-card" data-side="left" data-id="${w.id}" data-key="${w.keycap}" data-word="${w.text}">
-                <span class="keycap">${w.keycap}</span>
-                <span class="speed-card-text word-title">${w.text}</span>
+              <div class="speed-match-card" data-side="left" data-id="${escapeHtml(w.id)}" data-key="${escapeHtml(w.keycap)}" data-word="${escapeHtml(w.text)}">
+                <span class="keycap">${escapeHtml(w.keycap)}</span>
+                <span class="speed-card-text word-title">${escapeHtml(w.text)}</span>
               </div>
             `
               )
@@ -1787,9 +1841,9 @@ export function renderSpeedMatchQuestion({
             ${question.rightDefs
               .map(
                 (d) => `
-              <div class="speed-match-card" data-side="right" data-id="${d.id}" data-key="${d.keycap}">
-                <span class="keycap">${d.keycap}</span>
-                <span class="speed-card-text">${d.text}</span>
+              <div class="speed-match-card" data-side="right" data-id="${escapeHtml(d.id)}" data-key="${escapeHtml(d.keycap)}">
+                <span class="keycap">${escapeHtml(d.keycap)}</span>
+                <span class="speed-card-text">${escapeHtml(d.text)}</span>
               </div>
             `
               )
@@ -1845,7 +1899,7 @@ export function renderSpeedMatchQuestion({
       elL.classList.add('error-shake');
       elR.classList.add('error-shake');
 
-      onPairFailed();
+      onPairFailed(leftId, rightId);
 
       setTimeout(() => {
         elL.classList.remove('error-shake', 'selected');
@@ -1918,9 +1972,9 @@ export function renderFlashRecallQuestion({
         </div>
 
         <div class="flash-prompt-container">
-          <div class="flash-pos-pill">${question.pos}</div>
+          <div class="flash-pos-pill">${escapeHtml(question.pos)}</div>
           <div class="flash-target-word">
-            <span>${question.promptWord}</span>
+            <span>${escapeHtml(question.promptWord)}</span>
           </div>
         </div>
 
@@ -1935,11 +1989,11 @@ export function renderFlashRecallQuestion({
                 enDef.trim().toLowerCase() !== viText.trim().toLowerCase()
               );
               return `
-            <div class="option-card flash-option-card" data-key="${opt.keycap}" data-word="${opt.word}" data-correct="${opt.isCorrect}">
-              <span class="keycap">${opt.keycap}</span>
+            <div class="option-card flash-option-card" data-key="${escapeHtml(opt.keycap)}" data-word="${escapeHtml(opt.word)}" data-correct="${opt.isCorrect}">
+              <span class="keycap">${escapeHtml(opt.keycap)}</span>
               <div class="option-card-content">
-                <div class="option-card-label">${viText}</div>
-                ${hasDistinctEn ? `<div class="option-card-def">${enDef}</div>` : ''}
+                <div class="option-card-label">${escapeHtml(viText)}</div>
+                ${hasDistinctEn ? `<div class="option-card-def">${escapeHtml(enDef)}</div>` : ''}
               </div>
             </div>
           `;
@@ -2032,18 +2086,18 @@ export function renderReverseFlashRecallQuestion({
         </div>
 
         <div class="flash-prompt-container reverse-flash-prompt-container">
-          <div class="flash-pos-pill">${question.pos}</div>
-          <div class="reverse-flash-meaning">${question.promptMeaning}</div>
-          ${question.promptEnDef ? `<div class="reverse-flash-en-def">${question.promptEnDef}</div>` : ''}
+          <div class="flash-pos-pill">${escapeHtml(question.pos)}</div>
+          <div class="reverse-flash-meaning">${escapeHtml(question.promptMeaning)}</div>
+          ${question.promptEnDef ? `<div class="reverse-flash-en-def">${escapeHtml(question.promptEnDef)}</div>` : ''}
         </div>
 
         <div class="options-grid" id="reverse-flash-options-container">
           ${question.options
             .map(
               (opt) => `
-            <div class="option-card" data-key="${opt.keycap}" data-word="${opt.word}" data-correct="${opt.isCorrect}">
-              <span class="keycap">${opt.keycap}</span>
-              <div class="option-card-label">${opt.word}</div>
+            <div class="option-card" data-key="${escapeHtml(opt.keycap)}" data-word="${escapeHtml(opt.word)}" data-correct="${opt.isCorrect}">
+              <span class="keycap">${escapeHtml(opt.keycap)}</span>
+              <div class="option-card-label">${escapeHtml(opt.word)}</div>
             </div>
           `
             )
@@ -2120,8 +2174,8 @@ export function renderTcQuestion({
 }) {
   const stage = document.getElementById('main-stage');
 
-  // Format sentence replacing [BLANK] with interactive blank element
-  const formattedSentence = question.sentence.replace(
+  // Format sentence safely replacing [BLANK] with interactive blank element
+  const formattedSentence = escapeHtml(question.sentence).replace(
     /\[BLANK\]/g,
     `<span class="tc-blank" id="tc-sentence-blank">[BLANK]</span>`
   );
@@ -2130,7 +2184,7 @@ export function renderTcQuestion({
     <div class="question-viewport animate-fade-in">
       <div class="question-card">
         <div class="question-card-meta">
-          <span class="question-domain-tag">${question.targetWord && question.targetWord.group ? `Group ${question.targetWord.group} - ` : ''}${question.domain}</span>
+          <span class="question-domain-tag">${question.targetWord && question.targetWord.group ? `Group ${question.targetWord.group} - ` : ''}${escapeHtml(question.domain)}</span>
           <div class="question-card-actions">
             <button id="btn-tc-audio" class="action-chip-btn" style="display: none;" title="Phát âm từ đúng (P)">
               ${ICONS.audio} <span>Nghe (P)</span>
@@ -2149,11 +2203,11 @@ export function renderTcQuestion({
           ${question.options
             .map(
               (opt) => `
-            <div class="option-card" data-key="${opt.keycap}" data-word="${opt.word}" data-correct="${opt.isCorrect}">
-              <span class="keycap">${opt.keycap}</span>
+            <div class="option-card" data-key="${escapeHtml(opt.keycap)}" data-word="${escapeHtml(opt.word)}" data-correct="${opt.isCorrect}">
+              <span class="keycap">${escapeHtml(opt.keycap)}</span>
               <div class="option-card-text">
-                <span class="option-card-label">${opt.word}</span>
-                <span class="option-card-gloss">${opt.pos}</span>
+                <span class="option-card-label">${escapeHtml(opt.word)}</span>
+                <span class="option-card-gloss">${escapeHtml(opt.pos)}</span>
               </div>
             </div>
           `
@@ -2251,8 +2305,8 @@ export function renderTcRationale({ question, isCorrect, chosenWord, onContinue,
           ${ICONS.book}
           ${statusBadge}
           <span>Phân tích Ngữ cảnh</span>
-          <span class="badge badge-green" style="margin-left: 6px;">Đáp án: ${question.correctWord}</span>
-          <button id="btn-tc-rationale-audio" class="action-chip-btn" style="margin-left: 6px; padding: 2px 8px;" title="Nghe phát âm: ${question.correctWord}">
+          <span class="badge badge-green" style="margin-left: 6px;">Đáp án: ${escapeHtml(question.correctWord)}</span>
+          <button id="btn-tc-rationale-audio" class="action-chip-btn" style="margin-left: 6px; padding: 2px 8px;" title="Nghe phát âm: ${escapeHtml(question.correctWord)}">
             ${ICONS.audio} <span>Nghe</span>
           </button>
         </div>
@@ -2260,23 +2314,25 @@ export function renderTcRationale({ question, isCorrect, chosenWord, onContinue,
 
       <div class="rationale-clue-box">
         <div class="rationale-clue-label">Manh mối ngữ cảnh (Clue):</div>
-        <div>"${question.clue}"</div>
+        <div>"${escapeHtml(question.clue)}"</div>
       </div>
 
       <div class="rationale-text">
-        ${question.rationale}
+        ${escapeHtml(question.rationale)}
       </div>
 
       ${(question.targetWord && question.targetWord.mnemonic) || (question.options && question.options.find(o => o.isCorrect && o.mnemonic)?.mnemonic) ? `
         <div class="rationale-mnemonic-box">
           <div class="rationale-mnemonic-label">
-            <span>Mẹo nhớ từ "${question.correctWord}":</span>
+            <span>Mẹo nhớ từ "${escapeHtml(question.correctWord)}":</span>
           </div>
           <div class="rationale-mnemonic-text">
-            💡 ${(question.targetWord && question.targetWord.mnemonic) || question.options.find(o => o.isCorrect)?.mnemonic}
+            ${escapeHtml((question.targetWord && question.targetWord.mnemonic) || question.options.find(o => o.isCorrect)?.mnemonic)}
           </div>
         </div>
       ` : ''}
+
+      ${renderWordRelationsHtml(question.targetWord)}
 
       <div style="font-weight: 700; font-size: 13px; color: var(--text-title); margin-top: 10px; margin-bottom: 6px;">
         Tra cứu nghĩa 4 lựa chọn:
@@ -2296,15 +2352,15 @@ export function renderTcRationale({ question, isCorrect, chosenWord, onContinue,
             return `
           <div class="vocab-lookup-item ${highlightClass}">
             <div class="lookup-word-row">
-              <span class="lookup-word">${opt.word}</span>
-              <button class="lookup-audio-btn" data-word="${opt.word}" title="Nghe phát âm: ${opt.word}">
+              <span class="lookup-word">${escapeHtml(opt.word)}${isSelectedWrong ? ' (Đã chọn)' : ''}</span>
+              <button class="lookup-audio-btn" data-word="${escapeHtml(opt.word)}" title="Nghe phát âm: ${escapeHtml(opt.word)}">
                 ${ICONS.audio}
               </button>
             </div>
-            <span class="lookup-pos">${opt.pos}</span>
-            <span class="lookup-vi">${opt.vi_gloss || ''}</span>
-            ${opt.mnemonic ? `<div class="lookup-mnemonic-mini">💡 ${opt.mnemonic}</div>` : ''}
-            <span class="lookup-en">${opt.definition || ''}</span>
+            <span class="lookup-pos">${escapeHtml(opt.pos)}</span>
+            <span class="lookup-vi">${escapeHtml(opt.vi_gloss || '')}</span>
+            ${opt.mnemonic ? `<div class="lookup-mnemonic-mini">${escapeHtml(opt.mnemonic)}</div>` : ''}
+            <span class="lookup-en">${escapeHtml(opt.definition || '')}</span>
           </div>
         `;
           })
@@ -2373,14 +2429,14 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
       <div class="rationale-example-box">
         <div class="rationale-example-label">
           <span>Ví dụ ngữ cảnh GRE:</span>
-          ${wordExample.domain ? `<span class="domain-pill">${wordExample.domain}</span>` : ''}
+          ${wordExample.domain ? `<span class="domain-pill">${escapeHtml(wordExample.domain)}</span>` : ''}
         </div>
         <div class="rationale-example-sentence">
           ${wordExample.sentence}
         </div>
         ${wordExample.translation ? `
           <div class="rationale-example-trans">
-            ${wordExample.translation}
+            ${escapeHtml(wordExample.translation)}
           </div>
         ` : ''}
       </div>
@@ -2391,19 +2447,22 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
   const mnemonicBoxHtml = targetMnemonic ? `
     <div class="rationale-mnemonic-box">
       <div class="rationale-mnemonic-label">
-        <span>Mẹo nhớ từ "${displayAnswerWord}":</span>
+        <span>Mẹo nhớ từ "${escapeHtml(displayAnswerWord)}":</span>
       </div>
       <div class="rationale-mnemonic-text">
-        💡 ${targetMnemonic}
+        ${escapeHtml(targetMnemonic)}
       </div>
     </div>
   ` : '';
+
+  const relationsBoxHtml = renderWordRelationsHtml(question.targetWord);
 
   let optionsLookupHtml = '';
   if (Array.isArray(question.options) && question.options.length > 0) {
     // Hiển thị đầy đủ cả 4 lựa chọn từ + nghĩa cho cả FLASH và REVERSE_FLASH
     optionsLookupHtml = `
       ${mnemonicBoxHtml}
+      ${relationsBoxHtml}
       <div style="font-weight: 700; font-size: 13px; color: var(--text-title); margin-top: 10px; margin-bottom: 6px;">
         Tra cứu nghĩa 4 lựa chọn:
       </div>
@@ -2422,15 +2481,15 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
             return `
           <div class="vocab-lookup-item ${highlightClass}">
             <div class="lookup-word-row">
-              <span class="lookup-word">${opt.word}${isSelectedWrong ? ' (Đã chọn)' : ''}</span>
-              <button class="lookup-audio-btn" data-word="${opt.word}" title="Nghe phát âm: ${opt.word}">
+              <span class="lookup-word">${escapeHtml(opt.word)}${isSelectedWrong ? ' (Đã chọn)' : ''}</span>
+              <button class="lookup-audio-btn" data-word="${escapeHtml(opt.word)}" title="Nghe phát âm: ${escapeHtml(opt.word)}">
                 ${ICONS.audio}
               </button>
             </div>
-            <span class="lookup-pos">${opt.pos || ''}</span>
-            <span class="lookup-vi">${opt.vi_gloss || ''}</span>
-            ${opt.mnemonic ? `<div class="lookup-mnemonic-mini">💡 ${opt.mnemonic}</div>` : ''}
-            <span class="lookup-en">${opt.definition || ''}</span>
+            <span class="lookup-pos">${escapeHtml(opt.pos || '')}</span>
+            <span class="lookup-vi">${escapeHtml(opt.vi_gloss || '')}</span>
+            ${opt.mnemonic ? `<div class="lookup-mnemonic-mini">${escapeHtml(opt.mnemonic)}</div>` : ''}
+            <span class="lookup-en">${escapeHtml(opt.definition || '')}</span>
           </div>
         `;
           })
@@ -2484,8 +2543,8 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
           ${ICONS.book}
           ${statusBadge}
           <span>Đáp án:</span>
-          <span class="badge badge-green" style="margin-left: 6px;">${displayAnswerWord}</span>
-          <button id="btn-flash-feedback-audio" class="action-chip-btn" style="margin-left: 6px; padding: 2px 8px;" title="Nghe phát âm: ${displayAnswerWord}">
+          <span class="badge badge-green" style="margin-left: 6px;">${escapeHtml(displayAnswerWord)}</span>
+          <button id="btn-flash-feedback-audio" class="action-chip-btn" style="margin-left: 6px; padding: 2px 8px;" title="Nghe phát âm: ${escapeHtml(displayAnswerWord)}">
             ${ICONS.audio} <span>Nghe</span>
           </button>
         </div>
@@ -2493,9 +2552,9 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
 
       ${(targetViGloss || targetEnDef) ? `
         <div class="rationale-answer-summary" style="margin-top: 8px; margin-bottom: 10px; font-size: 13.5px; line-height: 1.45; color: var(--text-body);">
-          ${targetViGloss ? `<span style="font-weight: 600; color: var(--accent-color);">${targetViGloss}</span>` : ''}
+          ${targetViGloss ? `<span style="font-weight: 600; color: var(--accent-color);">${escapeHtml(targetViGloss)}</span>` : ''}
           ${targetViGloss && targetEnDef ? `<span style="color: var(--text-muted); margin: 0 5px;">—</span>` : ''}
-          ${targetEnDef ? `<span style="color: var(--text-muted); font-style: italic;">${targetEnDef}</span>` : ''}
+          ${targetEnDef ? `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(targetEnDef)}</span>` : ''}
         </div>
       ` : ''}
 
@@ -2647,7 +2706,7 @@ export function showToast(message, type = 'info') {
   toast.className = `toast-notification toast-${type} animate-fade-in`;
   toast.innerHTML = `
     <div class="toast-content">
-      <span>${message}</span>
+      <span>${escapeHtml(message)}</span>
     </div>
   `;
 
@@ -2751,7 +2810,7 @@ export function renderNewWordPreviewScreen({
       <div class="flashcard-section">
         <div class="flashcard-section-label">Định nghĩa tiếng Anh</div>
         <ul class="flashcard-en-list">
-          ${defsList.map((d) => `<li>${d}</li>`).join('')}
+          ${defsList.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}
         </ul>
       </div>
     `
@@ -2763,10 +2822,10 @@ export function renderNewWordPreviewScreen({
       <div class="flashcard-section flashcard-example-section">
         <div class="flashcard-section-label">
           <span>Ví dụ câu thực tế GRE</span>
-          ${example.domain ? `<span class="domain-pill">${example.domain}</span>` : ''}
+          ${example.domain ? `<span class="domain-pill">${escapeHtml(example.domain)}</span>` : ''}
         </div>
         <div class="flashcard-sentence-text">${example.sentence}</div>
-        ${example.translation ? `<div class="flashcard-sentence-trans">${example.translation}</div>` : ''}
+        ${example.translation ? `<div class="flashcard-sentence-trans">${escapeHtml(example.translation)}</div>` : ''}
       </div>
     `
     : '';
@@ -2784,7 +2843,7 @@ export function renderNewWordPreviewScreen({
           <div class="flashcard-tag-group">
             <span class="flashcard-tag-label">Đồng nghĩa:</span>
             <div class="flashcard-tag-pills">
-              ${synonyms.map((s) => `<span class="tag-pill tag-syn">${s}</span>`).join('')}
+              ${synonyms.map((s) => `<span class="tag-pill tag-syn">${escapeHtml(s)}</span>`).join('')}
             </div>
           </div>
         `
@@ -2796,7 +2855,7 @@ export function renderNewWordPreviewScreen({
           <div class="flashcard-tag-group">
             <span class="flashcard-tag-label">Trái nghĩa:</span>
             <div class="flashcard-tag-pills">
-              ${antonyms.map((a) => `<span class="tag-pill tag-ant">${a}</span>`).join('')}
+              ${antonyms.map((a) => `<span class="tag-pill tag-ant">${escapeHtml(a)}</span>`).join('')}
             </div>
           </div>
         `
@@ -2819,7 +2878,7 @@ export function renderNewWordPreviewScreen({
       <div class="flashcard-forms-row">
         <span class="flashcard-tag-label">Họ từ liên quan:</span>
         <div class="flashcard-forms-pills">
-          ${formsList.map((f) => `<span class="form-pill"><strong class="form-pos">${f.pos}:</strong> ${f.words}</span>`).join('')}
+          ${formsList.map((f) => `<span class="form-pill"><strong class="form-pos">${escapeHtml(f.pos)}:</strong> ${escapeHtml(f.words)}</span>`).join('')}
         </div>
       </div>
     `
@@ -2849,10 +2908,10 @@ export function renderNewWordPreviewScreen({
         <div class="flashcard-main-card">
           <div class="flashcard-word-header">
             <div class="flashcard-word-title-group">
-              <h1 class="flashcard-word-text">${word.word}</h1>
-              <span class="flash-pos-pill">${word.pos}</span>
+              <h1 class="flashcard-word-text">${escapeHtml(word.word)}</h1>
+              <span class="flash-pos-pill">${escapeHtml(word.pos)}</span>
             </div>
-            <button id="btn-preview-audio-main" class="flashcard-audio-fab" title="Phát âm: ${word.word}">
+            <button id="btn-preview-audio-main" class="flashcard-audio-fab" title="Phát âm: ${escapeHtml(word.word)}">
               ${ICONS.audio}
             </button>
           </div>
@@ -2861,7 +2920,7 @@ export function renderNewWordPreviewScreen({
             <div class="flashcard-section-label">
               ${ICONS.book} <span>Nghĩa tiếng Việt</span>
             </div>
-            <div class="flashcard-vi-text">${word.vi_gloss}</div>
+            <div class="flashcard-vi-text">${escapeHtml(word.vi_gloss)}</div>
           </div>
 
           ${word.mnemonic ? `
@@ -2871,7 +2930,7 @@ export function renderNewWordPreviewScreen({
                 <span class="mnemonic-badge-tag">Gợi ý phản xạ</span>
               </div>
               <div class="flashcard-mnemonic-text">
-                <span class="mnemonic-icon-prefix">💡</span> ${word.mnemonic}
+                ${escapeHtml(word.mnemonic)}
               </div>
             </div>
           ` : ''}

@@ -58,8 +58,10 @@
   * **Phản hồi tức thì (Instant Feedback chung):**
     * **Đúng (Success):** Nền `#ecfdf5`, viền `#10b981`, chữ `#065f46` (hoặc biến thể tối tương ứng).
     * **Sai (Error):** Nền `#fef2f2`, viền `#ef4444`, chữ `#991b1b`.
-  * **Accent Color:** Xanh dương `#3b82f6` (chuyển Cam `#f97316` khi đạt Streak >= 5).
-  * **Theme Toggle:** Nút chuyển đổi nhanh theme có mặt trên cả Top-bar và Header trong phiên học (`session-theme-btn`).
+  * **Accent Color:** Xanh dương đơn sắc (`#3b82f6` ở Dark Mode, `#2563eb` ở Light Mode), duy trì nhất quán tông đơn sắc trên toàn bộ giao diện kể cả khi đạt Streak >= 5.
+  * **Theme Toggle & Audio Settings:** Nút chuyển đổi nhanh theme và bật/tắt tự động phát âm có mặt trên cả Top-bar và Header trong phiên học (`session-theme-btn`, `session-audio-btn`), kèm hộp thoại tùy chỉnh âm lượng, tốc độ, cao độ và giọng đọc Web Speech API.
+  * **Dashboard Thống kê Tổng hợp (Overview Dashboard):** Cung cấp KPI tổng quan, biểu đồ hoạt động kiểu GitHub Heatmap 52 tuần, phân bổ 5 cấp độ Leitner SRS (L0–L4) và ma trận tiến độ 32 Groups.
+  * **Làm quen Từ mới (Pre-Session Flashcard Preview):** Trước mỗi phiên học có từ Level 0, hệ thống hiển thị bộ thẻ Flashcard giới thiệu nghĩa, `mnemonic`, ví dụ ngữ cảnh GRE, đồng nghĩa/trái nghĩa và họ từ trước khi vào bài trắc nghiệm.
 * **Thanh tiến độ phiên học:** Cơ chế Thích ứng Linh hoạt (Adaptive Hybrid Progress Bar):
   * Khi $\le 30$ câu: Segmented Bar chia ô từng câu với khoảng cách co giãn động, phản hồi màu xanh/đỏ tức thì.
   * Khi $> 30$ câu (Tổng ôn tới hạn, Review lớn): Continuous Stacked Bar liền mạch hiển thị đa sắc (Xanh lá đúng / Đỏ sai / Active indicator) cùng chip thống kê mini `✓ Đúng • ✗ Sai`, không bao giờ bị co rúm hay biến mất.
@@ -84,11 +86,16 @@ Tất cả các dạng trắc nghiệm đơn đều chuẩn hóa về dãy phím
 | **`1` - `4`** | Chọn phương án tương ứng trong câu **Flash Recall**, **Reverse Flash Recall** hoặc **Text Completion (TC)** (chấm điểm tức thì). |
 | **`1` - `4`** & **`Q, W, E, R`** | Trong câu **Speed Match**: Phím `1-4` chọn cột Từ vựng bên trái; phím `Q, W, E, R` chọn cột Định nghĩa bên phải (cho phép chọn linh hoạt 2 chiều). |
 | **`P`** | Phát âm từ vựng hiện tại (Text-to-Speech qua Web Speech API native của trình duyệt). |
-| **`Space`** hoặc **`Enter`** | Chuyển sang câu hỏi tiếp theo sau khi bảng giải thích/kết quả đã hiển thị. |
+| **`Space`** hoặc **`Enter`** | Chuyển sang câu hỏi tiếp theo sau khi bảng giải thích/kết quả đã hiển thị; ở màn hình **Làm quen từ mới** dùng để lật thẻ kế tiếp; trên **Group Dashboard** phím `Space` khởi chạy phiên học thích ứng. |
+| **`←` / `→`** | Di chuyển qua lại giữa các thẻ ở màn hình **Làm quen từ mới**. |
+| **`M`** | Khởi chạy nhanh chế độ **Speed Match** khi đang ở **Group Dashboard**. |
 | **`S`** | Gắn cờ hoặc bỏ cờ từ vựng vào Sổ tay câu sai (Error Notebook). |
+| **`R`** | Khởi chạy ngay phiên **Tổng ôn tới hạn** trên toàn bộ các Group (khi ở Dashboard). |
+| **`D`** | Mở **Dashboard Thống kê & Biểu đồ Heatmap** tổng hợp. |
 | **`H`** | Quay về **Danh sách Groups (Trang chủ)** khi ở ngoài phiên học. |
 | **`O`** | Mở hộp thoại **Cài đặt Chế độ Câu hỏi** (Flash Recall, Reverse Flash, Text Completion, Speed Match). |
 | **`Esc`** | Tạm dừng phiên học hoặc đóng hộp thoại Modal. |
+| **`?`** | Bật/tắt bảng trợ giúp phím tắt bất kỳ lúc nào. |
 
 ### 2.4. Khả năng thích ứng Đa màn hình (Responsive Design)
 
@@ -105,13 +112,17 @@ Tất cả các dạng trắc nghiệm đơn đều chuẩn hóa về dãy phím
 Mỗi dòng trong `data/vocab.jsonl` là một đối tượng JSON biểu diễn một mục từ vựng hoàn chỉnh:
 
 ```json
-{"id": "g1_w01", "word": "abound", "group": 1, "pos": "verb", "forms": {"noun": ["abundance"], "verb": ["abound"], "adj": ["abundant"], "adv": ["abundantly"]}, "definitions": ["be present in large quantities"], "vi_gloss": "nhiều, tràn ngập, phong phú", "synonyms": ["proliferate", "teem", "flourish"], "antonyms": ["dwindle", "lack", "wane"]}
-{"id": "g1_w02", "word": "amorphous", "group": 1, "pos": "adj", "forms": {"noun": ["amorphousness"], "verb": [], "adj": ["amorphous"], "adv": ["amorphously"]}, "definitions": ["lacking structure; unclear"], "vi_gloss": "vô định hình, không rõ cấu trúc", "synonyms": ["shapeless", "unstructured", "vague"], "antonyms": ["structured", "defined", "distinct"]}
+{"id": "g1_w01", "word": "abound", "group": 1, "pos": "verb", "forms": {"noun": ["abundance"], "verb": ["abound"], "adj": ["abundant"], "adv": ["abundantly"]}, "definitions": ["to exist in large numbers or amounts", "to be plentiful or abundant"], "vi_gloss": "dồi dào, phong phú, tràn ngập", "synonyms": ["overflow", "swarm", "teem"], "antonyms": ["fall short", "lack", "fail"], "mnemonic": "Gốc unda (sóng trào dâng)..."}
 ```
+
+> [!NOTE]
+> **Đồng bộ bộ từ gốc Magoosh (`wordbank.csv`):**
+> - Toàn bộ 960 mục từ (32 Groups × 30 từ) giữ nguyên cấu trúc đồng bộ với nguồn Magoosh GRE. Từ `cumbersome` xuất hiện ở cả Group 11 (`g11_w07`) và Group 22 (`g22_w03`) theo đúng danh sách gốc; phía client tra cứu theo `id` / `group` để không ghi đè dữ liệu giữa 2 nhóm.
+> - Kho Magoosh chỉ có 1 trạng từ (`adv`) là `utterly` (`g5_w28`); các câu hỏi thuộc từ loại này sử dụng danh sách `academic_fallback_words.adv` làm distractor bổ sung và được tra cứu đầy đủ nghĩa trên giao diện.
 
 ### 3.2. Lược đồ Kho Câu hỏi Text Completion (`data/question_templates.jsonl`)
 
-Mỗi dòng là một câu hỏi học thuật Text Completion hoàn chỉnh (1 chỗ trống `[BLANK]`, đúng 4 lựa chọn gồm 1 đáp án đúng và 3 distractors sinh sẵn kèm rationale):
+Mỗi dòng là một câu hỏi học thuật Text Completion hoàn chỉnh (1 chỗ trống `[BLANK]`, đúng 4 lựa chọn gồm 1 đáp án đúng và 3 distractors sinh sẵn kèm rationale; mặc định `tc_questions_per_word = 9`, tổng cộng `8.640` câu cho 960 mục từ):
 
 ```json
 {"id": "q_abound_tc01", "target_id": "g1_w01", "type": "TC", "domain": "Natural Sciences", "sentence": "Although early expeditions reported the island to be barren, subsequent ecological surveys revealed that wildlife and rare flora [BLANK] in its secluded interior valleys.", "pos_required": "verb", "form_required": "base", "clue": "wildlife and rare flora ... secluded interior valleys", "correct_answer": "abound", "distractors": ["belie", "flout", "placate"], "rationale": "Liên từ tương phản 'Although' đối lập tính chất cằn cỗi ('barren') với thực tế hệ sinh thái trù phú. 'Abound' (có rất nhiều) là động từ phù hợp duy nhất miêu tả sự phong phú của hệ động thực vật."}
@@ -176,7 +187,7 @@ Hệ thống đo thời gian thực tế từ khi câu hỏi hiển thị đến
 
 * **Thời gian kỳ vọng ($T_{\text{expected}}$):**
   * Câu **Flash Recall**: $T_{\text{expected}} = 3.0\text{s}$.
-  * Câu **Text Completion (TC)**: $T_{\text{expected}} = 3.5\text{s} + (\text{Số từ của câu} \times 0.18\text{s})$.
+  * Câu **Text Completion (TC)**: $T_{\text{expected}} = 3.5\text{s} + (\text{Số từ của câu} \times 0.22\text{s})$.
 
 * **Phân loại trạng thái phản xạ (Khi trả lời ĐÚNG):**
   1. **Fluent Recall (Nhuần nhuyễn):** $\Delta t \le 1.8 \times T_{\text{expected}}$.
@@ -255,9 +266,9 @@ Không áp đặt 4 nhịp sóng cứng nhắc. Thuật toán phân bổ câu h�
 
 * **Cơ chế Hiển thị Rationale & Feedback Tích hợp (Hybrid Feedback & Rationale Display):**
   * Khi người học hoàn thành câu hỏi, giao diện hiển thị:
-    * **Text Completion (TC):** Phân tích Ngữ cảnh (Clue + Rationale tiếng Việt) và Bảng tra cứu nghĩa 4 lựa chọn.
-    * **Flash Recall & Reverse Flash Recall:** Đáp án đúng (kèm nút nghe phát âm), Hộp ví dụ ngữ cảnh GRE (câu ví dụ tiếng Anh có in đậm từ mục tiêu + bản dịch nghĩa tiếng Việt), và Bảng tra cứu nghĩa 4 lựa chọn (hiển thị đầy đủ cả 4 lựa chọn, highlight xanh từ đúng, highlight đỏ phương án chọn sai kèm "(Đã chọn)", và nút nghe phát âm từng từ).
-    * **Bảng tra cứu Nghĩa 4 Lựa chọn:** Tự động hiển thị `vi_gloss` và định nghĩa ngắn của cả 4 từ được tra cứu tức thì từ `vocab.jsonl` (không cần LLM phải giải thích dài dòng cho từng distractor sai).
+    * **Text Completion (TC):** Phân tích Ngữ cảnh (Clue + Rationale tiếng Việt), mẹo nhớ (`mnemonic`), liên kết từ (đồng nghĩa / trái nghĩa / họ từ), và Bảng tra cứu nghĩa 4 lựa chọn. Sử dụng trực tiếp 3 `distractors` đã được Python Engine kiểm định toàn vẹn cho câu TC đó.
+    * **Flash Recall & Reverse Flash Recall:** Đáp án đúng (kèm nút nghe phát âm), Hộp ví dụ ngữ cảnh GRE (chọn ngẫu nhiên từ các câu ví dụ của từ, in đậm từ mục tiêu + bản dịch giải thích), mẹo nhớ (`mnemonic`), đồng nghĩa / trái nghĩa, và Bảng tra cứu nghĩa 4 lựa chọn (hiển thị đầy đủ cả 4 lựa chọn, highlight xanh từ đúng, highlight đỏ phương án chọn sai kèm "(Đã chọn)", và nút nghe phát âm từng từ).
+    * **Bảng tra cứu Nghĩa 4 Lựa chọn:** Tự động hiển thị `vi_gloss` và định nghĩa ngắn của cả 4 từ được tra cứu tức thì từ `vocab.jsonl` (kèm bảng tra cứu dự phòng cho `academic_fallback_words`).
 * Phía client thực hiện xáo trộn ngẫu nhiên 4 lựa chọn (Fisher-Yates) và ánh xạ cố định vào các phím số `1`, `2`, `3`, `4`.
 
 ---
@@ -295,7 +306,7 @@ Từ vựng được tự động gắn cờ `flagged_error: true` khi:
 2. **Nhắc nhở Sao lưu Định kỳ (Backup Reminder):** Cảnh báo sao lưu sau mỗi 3 ngày (`last_backup > 3 ngày`) bằng huy hiệu cảnh báo trên nút sao lưu ở thanh điều hướng.
 3. **Hỗ trợ Đa dạng Phương thức Sao lưu / Khôi phục:**
    * **Export/Import File JSON:** Tải xuống và nạp lại file sao lưu tiến độ `gre_progress_backup_*.json`.
-   * **Mã Đồng bộ Base64 (Sync Code):** Mã hóa toàn bộ tiến độ thành chuỗi Base64 gọn gàng để sao chép / dán nhanh giữa các thiết bị mà không cần trung chuyển file.
+   * **Mã Đồng bộ Gzip + Base64 (Sync Code):** Nén toàn bộ tiến độ bằng Gzip (`CompressionStream`) rồi mã hóa thành chuỗi Base64 gọn gàng để sao chép / dán nhanh giữa các thiết bị mà không cần trung chuyển file.
 4. **Hỗ trợ Offline Toàn diện (Service Worker PWA):** Tích hợp `sw.js` tự động cache toàn bộ tài nguyên tĩnh (HTML, CSS, JS, data JSONL) giúp hệ thống hoạt động bình thường ngay cả khi không có kết nối Internet.
 5. **Quản lý Cấu hình Tập trung (`scripts/config.json`):** Mọi tham số vận hành (số câu hỏi TC cần sinh mỗi từ, kích thước phiên học, ngưỡng SRS) được lưu trong file cấu hình, không hardcode trong mã nguồn.
 
@@ -321,7 +332,7 @@ Pipeline sinh dữ liệu ngoại tuyến phân tách rõ ràng vai trò và ph�
 
 1. **Bước 1 – Sinh Chuẩn hóa Toàn bộ Từ vựng (`data/vocab.jsonl`):**
    * LLM nhận thông tin từ vựng và định nghĩa gốc từ `wordbank.csv` cho tất cả 960 từ (32 Groups).
-   * LLM chuẩn hóa và sinh: `pos`, họ từ `forms` (noun, verb, adj, adv), định nghĩa chuẩn, `vi_gloss` súc tích, danh sách `synonyms` và `antonyms`.
+   * LLM chuẩn hóa và sinh: `pos`, họ từ `forms` (noun, verb, adj, adv), định nghĩa chuẩn, `vi_gloss` súc tích, danh sách `synonyms`, `antonyms` và mẹo nhớ `mnemonic`.
    * Áp dụng cơ chế checkpoint theo `id` (`g{group}_w{index}`): Nếu bản ghi đã tồn tại trong `vocab.jsonl`, tự động bỏ qua để cho phép tiếp tục chạy (resume) mà không gọi lại LLM.
 2. **Bước 2 – Sinh Ngữ cảnh Text Completion (LLM Context Authoring):**
    * LLM chỉ nhận từ mục tiêu và định nghĩa, sinh câu học thuật tự nhiên có chứa `[BLANK]` (vị trí nhận `base form`), trích xuất `clue`, `pos_required`, `form_required: "base"` và `rationale` giải thích từ đúng.

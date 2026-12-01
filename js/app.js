@@ -61,6 +61,7 @@ class AppController {
     this.isPreviewingNewWords = false;
     this.previewWordList = [];
     this.currentPreviewIndex = 0;
+    this.sidebarSearchQuery = '';
   }
 
   async init() {
@@ -140,13 +141,14 @@ class AppController {
     }
   }
 
-  renderSidebar(searchQuery = '') {
+  renderSidebar(searchQuery = this.sidebarSearchQuery) {
+    this.sidebarSearchQuery = typeof searchQuery === 'string' ? searchQuery : '';
     renderSidebarGroups({
       vocabList: this.vocabList,
       storageData: this.storageData,
       currentGroup: this.currentGroup,
       currentView: this.currentView,
-      searchQuery,
+      searchQuery: this.sidebarSearchQuery,
       onSelectGroup: (g) => {
         this.currentGroup = g;
         this.storageData.progression.current_group = g;
@@ -465,22 +467,45 @@ class AppController {
       : false;
 
     if (question.type === 'SPEED_MATCH') {
+      let speedMatchMistakes = 0;
+      const failedWordIds = new Set();
+
       renderSpeedMatchQuestion({
         question,
         onPairMatched: (wordId) => {
-          // Play subtle sound or telemetry
+          // Pair matched successfully
         },
-        onPairFailed: () => {
-          // Failure telemetry
+        onPairFailed: (leftId, rightId) => {
+          speedMatchMistakes++;
+          if (leftId) failedWordIds.add(leftId);
+          if (rightId) failedWordIds.add(rightId);
         },
         onComplete: () => {
           const elapsed = Date.now() - this.questionStartTime;
-          updateProgressSegment(this.activeSession.currentIndex, true);
+          const hadMistakes = speedMatchMistakes > 0;
+
+          if (hadMistakes && failedWordIds.size > 0) {
+            for (const wId of failedWordIds) {
+              const wordObj = this.activeSession?.vocabById?.get(wId);
+              if (!wordObj) continue;
+              const rec = ensureWordRecord(this.storageData, wId);
+              rec.mistake_count = (rec.mistake_count || 0) + 1;
+              if (rec.mistake_count >= 2) {
+                rec.flagged_error = true;
+              }
+              if (this.activeSession?.mode !== 'speed_match_only') {
+                this.activeSession.queueRedemption(wordObj);
+              }
+            }
+            saveProgressData(this.storageData);
+          }
+
+          updateProgressSegment(this.activeSession.currentIndex, !hadMistakes);
           this.activeSession.recordResult({
             questionType: 'SPEED_MATCH',
             targetId: question.targetId,
-            isCorrect: true,
-            reaction: 'fluent',
+            isCorrect: !hadMistakes,
+            reaction: hadMistakes ? 'hesitant' : 'fluent',
             elapsedMs: elapsed,
           });
           this.advanceToNextQuestion();
@@ -698,6 +723,7 @@ class AppController {
     // Nav Item: Error Notebook
     document.getElementById('nav-error-notebook')?.addEventListener('click', () => {
       this.currentView = 'errors';
+      this.renderSidebar();
       this.renderCurrentView();
       this.closeDrawer();
     });
@@ -920,10 +946,11 @@ class AppController {
           this.renderSidebar();
           this.renderCurrentView();
           backupModal.classList.remove('active');
-          alert('Khôi phục dữ liệu tiến độ thành công!');
+          showToast('Khôi phục dữ liệu tiến độ thành công!', 'info');
         } else {
-          alert('Lỗi định dạng file: ' + res.error);
+          showToast('Lỗi định dạng file: ' + res.error, 'error');
         }
+        e.target.value = '';
       };
       reader.readAsText(file);
     });
@@ -938,31 +965,32 @@ class AppController {
           codeArea.select();
         }
         renderTopBar(this.storageData, false);
+        showToast('Đã tạo mã sao lưu thành công!', 'info');
       } catch (err) {
-        alert('Không thể tạo mã sao lưu: ' + err.message);
+        showToast('Không thể tạo mã sao lưu: ' + err.message, 'error');
       }
     });
 
     document.getElementById('btn-copy-code')?.addEventListener('click', async () => {
       const code = codeArea?.value?.trim();
       if (!code) {
-        alert('Chưa có mã để sao chép. Vui lòng bấm "Tạo mã sao lưu" trước.');
+        showToast('Chưa có mã để sao chép. Vui lòng bấm "Tạo mã sao lưu" trước.', 'error');
         return;
       }
       try {
         await navigator.clipboard.writeText(code);
-        alert('Đã sao chép mã vào clipboard!');
+        showToast('Đã sao chép mã vào clipboard!', 'info');
       } catch (err) {
         codeArea.select();
         document.execCommand('copy');
-        alert('Đã sao chép mã!');
+        showToast('Đã sao chép mã!', 'info');
       }
     });
 
     document.getElementById('btn-import-code')?.addEventListener('click', async () => {
       const code = codeArea?.value?.trim();
       if (!code) {
-        alert('Vui lòng dán mã sao lưu vào khung trước khi khôi phục.');
+        showToast('Vui lòng dán mã sao lưu vào khung trước khi khôi phục.', 'error');
         return;
       }
       const res = await decodeProgressCode(code);
@@ -971,9 +999,9 @@ class AppController {
         this.renderSidebar();
         this.renderCurrentView();
         backupModal.classList.remove('active');
-        alert('Khôi phục dữ liệu tiến độ từ mã thành công!');
+        showToast('Khôi phục dữ liệu tiến độ từ mã thành công!', 'info');
       } else {
-        alert('Lỗi mã sao lưu: ' + res.error);
+        showToast('Lỗi mã sao lưu: ' + res.error, 'error');
       }
     });
 
@@ -1001,14 +1029,13 @@ class AppController {
         return;
       }
 
+      const hasActiveModal = [shortcutsModal, backupModal, audioModal, questionModal].some(
+        (m) => m?.classList.contains('active')
+      );
+
       // Escape key: close modal or exit to Danh sách Groups
       if (e.key === 'Escape') {
-        if (
-          shortcutsModal?.classList.contains('active') ||
-          backupModal?.classList.contains('active') ||
-          audioModal?.classList.contains('active') ||
-          questionModal?.classList.contains('active')
-        ) {
+        if (hasActiveModal) {
           shortcutsModal?.classList.remove('active');
           backupModal?.classList.remove('active');
           audioModal?.classList.remove('active');
@@ -1034,7 +1061,7 @@ class AppController {
       // Key R: Review all due words when in dashboard or overview
       if (this.currentView === 'dashboard' || this.currentView === 'overview') {
         if (e.key === 'r' || e.key === 'R') {
-          if (!shortcutsModal.classList.contains('active') && !backupModal.classList.contains('active')) {
+          if (!hasActiveModal) {
             e.preventDefault();
             this.handleStartAllDueSession();
             return;
@@ -1042,10 +1069,24 @@ class AppController {
         }
       }
 
+      // Dashboard quick launch shortcuts: M (Speed Match) & Space (Adaptive Session)
+      if (this.currentView === 'dashboard' && !hasActiveModal) {
+        if (e.key === 'm' || e.key === 'M') {
+          e.preventDefault();
+          this.startSession('speed_match_only');
+          return;
+        }
+        if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'A') {
+          e.preventDefault();
+          this.startSession('standard');
+          return;
+        }
+      }
+
       // Key D: Open Overview Dashboard
       if (this.currentView !== 'session') {
         if (e.key === 'd' || e.key === 'D') {
-          if (!shortcutsModal.classList.contains('active') && !backupModal.classList.contains('active')) {
+          if (!hasActiveModal) {
             e.preventDefault();
             this.currentView = 'overview';
             this.renderSidebar();
@@ -1058,7 +1099,7 @@ class AppController {
       // Key H: Return to Danh sách Groups (Trang chủ)
       if (this.currentView !== 'session') {
         if (e.key === 'h' || e.key === 'H') {
-          if (!shortcutsModal.classList.contains('active') && !backupModal.classList.contains('active')) {
+          if (!hasActiveModal) {
             e.preventDefault();
             this.currentView = 'dashboard';
             this.renderSidebar();
@@ -1071,11 +1112,7 @@ class AppController {
       // Key O: Open Question Modes Settings Modal
       if (this.currentView !== 'session') {
         if (e.key === 'o' || e.key === 'O') {
-          if (
-            !shortcutsModal?.classList.contains('active') &&
-            !backupModal?.classList.contains('active') &&
-            !audioModal?.classList.contains('active')
-          ) {
+          if (!hasActiveModal) {
             e.preventDefault();
             this.openQuestionSettingsModal();
             return;

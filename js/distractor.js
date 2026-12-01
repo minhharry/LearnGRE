@@ -110,6 +110,44 @@ export const ACADEMIC_FALLBACK_RECORDS = {
 };
 
 /**
+ * Lookup map by lowercase word for academic fallback records.
+ */
+export const ACADEMIC_FALLBACK_BY_WORD = new Map(
+  Object.values(ACADEMIC_FALLBACK_RECORDS)
+    .flat()
+    .map((rec) => [rec.word.toLowerCase().trim(), rec])
+);
+
+/**
+ * Checks whether two vocabulary entries share any 1-hop synonym relationship.
+ */
+function sharesSynonymRelation(wordA, synsA, wordB, synsB) {
+  const normA = wordA.toLowerCase().trim();
+  const normB = wordB.toLowerCase().trim();
+  if (normA === normB) return true;
+  if (synsA && synsA.has(normB)) return true;
+  if (synsB && synsB.has(normA)) return true;
+  return false;
+}
+
+/**
+ * Extracts normalized family forms set from a vocabulary record.
+ */
+function extractFormsSet(record) {
+  const formsSet = new Set();
+  if (!record || !record.forms) return formsSet;
+  for (const formKey of Object.keys(record.forms)) {
+    const list = record.forms[formKey];
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        if (item) formsSet.add(item.toLowerCase().trim());
+      }
+    }
+  }
+  return formsSet;
+}
+
+/**
  * Selects 3 high-quality distractors for Flash Recall & Text Completion for a target word.
  * Prioritizes candidates with low SRS levels (Levels 1, 2, then 3) having the same POS,
  * excluding Level 0 words from primary consideration.
@@ -117,31 +155,41 @@ export const ACADEMIC_FALLBACK_RECORDS = {
  * @param {Object} targetWord - The target vocabulary item.
  * @param {Array<Object>} allVocabList - Full list of loaded vocabulary items.
  * @param {Object|null} [storageData=null] - User storage data with SRS progress per word.
+ * @param {Object} [options={}] - Selection options ({ allowCrossPosFallback?: boolean }).
  * @returns {Array<Object>} Array of 3 distractor word objects.
  */
-export function selectFlashDistractors(targetWord, allVocabList, storageData = null) {
+export function selectFlashDistractors(targetWord, allVocabList, storageData = null, options = {}) {
+  const { allowCrossPosFallback = true } = options;
   const targetId = targetWord.id;
+  const targetWordLower = targetWord.word.toLowerCase().trim();
   const targetPos = targetWord.pos;
   const targetGroup = targetWord.group || 1;
 
-  // Build target synonym set
+  // Build target synonym set (1-hop bidirectional across allVocabList)
   const targetSynonyms = new Set(
     (targetWord.synonyms || []).map((s) => s.toLowerCase().trim())
   );
-  targetSynonyms.add(targetWord.word.toLowerCase().trim());
+  targetSynonyms.add(targetWordLower);
 
-  // Build target family forms set
-  const targetForms = new Set();
-  if (targetWord.forms) {
-    for (const formKey of Object.keys(targetWord.forms)) {
-      const list = targetWord.forms[formKey];
-      if (Array.isArray(list)) {
-        for (const item of list) {
-          if (item) targetForms.add(item.toLowerCase().trim());
+  const synonymsByWord = new Map();
+  for (const item of allVocabList) {
+    if (!item || !item.word) continue;
+    const w = item.word.toLowerCase().trim();
+    const set = synonymsByWord.get(w) || new Set([w]);
+    for (const syn of item.synonyms || []) {
+      const s = syn.toLowerCase().trim();
+      if (s) {
+        set.add(s);
+        if (s === targetWordLower) {
+          targetSynonyms.add(w);
         }
       }
     }
+    synonymsByWord.set(w, set);
   }
+
+  // Build target family forms set
+  const targetForms = extractFormsSet(targetWord);
 
   // Target definition keywords
   const targetDefKeywords = extractSignificantKeywords([
@@ -149,25 +197,29 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
     targetWord.vi_gloss || '',
   ]);
 
-  // Filter candidates
-  const isCandidateValid = (candidate) => {
-    if (!candidate || candidate.id === targetId) return false;
+  // Filter candidates with configurable keyword overlap threshold
+  const isCandidateValid = (candidate, maxAllowedOverlap = 0) => {
+    if (!candidate || candidate.id === targetId || !candidate.word) return false;
     const candWord = candidate.word.toLowerCase().trim();
 
     // Word must not match target word
-    if (candWord === targetWord.word.toLowerCase().trim()) return false;
+    if (candWord === targetWordLower) return false;
 
     // CRITICAL: Strictly prohibit words from future groups (Group > targetGroup)
     if (candidate.group && candidate.group > targetGroup) {
       return false;
     }
 
-    // 1. Cannot be in target synonyms or lemma forms
+    // 1. Cannot be in target synonyms or bidirectional lemma forms
     if (targetSynonyms.has(candWord) || targetForms.has(candWord)) {
       return false;
     }
+    const candForms = extractFormsSet(candidate);
+    if (candForms.has(targetWordLower)) {
+      return false;
+    }
 
-    // 2. Candidate synonyms cannot contain target word
+    // 2. Candidate synonyms cannot intersect target synonyms
     if (candidate.synonyms && Array.isArray(candidate.synonyms)) {
       for (const syn of candidate.synonyms) {
         if (targetSynonyms.has(syn.toLowerCase().trim())) {
@@ -186,7 +238,7 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
     for (const kw of candKeywords) {
       if (targetDefKeywords.has(kw)) {
         overlapCount++;
-        if (overlapCount >= 2) return false; // Overlap threshold
+        if (overlapCount > maxAllowedOverlap) return false;
       }
     }
 
@@ -217,7 +269,7 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
     // Strictly skip any candidate from future group
     if (candidate.group > targetGroup) continue;
 
-    if (!isCandidateValid(candidate)) continue;
+    if (!isCandidateValid(candidate, 1)) continue;
 
     if (candidate.pos === targetPos) {
       const { level, isFlagged } = getCandidateSrsInfo(candidate);
@@ -230,70 +282,63 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
       } else {
         samePosLevel0.push(candidate);
       }
-    } else {
+    } else if (allowCrossPosFallback) {
       otherPosMatches.push(candidate);
     }
   }
 
-  // Gather distractors prioritizing low SRS levels (Levels 1, 2, then 3):
-  // Priority 1: Same POS - Level 1 & 2 (or Flagged)
-  // Priority 2: Same POS - Level 3 (Reviewing)
-  // Priority 3: Same POS - Level 4 (Mastered)
-  // Priority 4: Academic Core Fallback same POS (scripts/config.json)
-  // Last resort: Same POS Level 0 (unseen words, e.g. when first starting Group 1)
-  // Ultimate fallback: Academic Core Fallback across other POS & otherPosMatches
   const chosen = [];
   const chosenIds = new Set();
   const chosenWords = new Set();
 
-  const addPool = (pool) => {
+  const addPool = (pool, maxAllowedOverlap = 0) => {
     const shuffled = shuffleArray(pool);
     for (const item of shuffled) {
       if (chosen.length >= 3) break;
       const w = item.word.toLowerCase().trim();
-      if (!chosenIds.has(item.id) && !chosenWords.has(w) && isCandidateValid(item)) {
-        chosen.push(item);
-        chosenIds.add(item.id);
-        chosenWords.add(w);
-      }
+      if (chosenIds.has(item.id) || chosenWords.has(w)) continue;
+      if (!isCandidateValid(item, maxAllowedOverlap)) continue;
+
+      // Avoid selecting two distractors that are synonyms of each other
+      const itemSyns = synonymsByWord.get(w) || new Set((item.synonyms || []).map((s) => s.toLowerCase().trim()));
+      const conflictsWithChosen = chosen.some((existing) => {
+        const exWord = existing.word.toLowerCase().trim();
+        const exSyns = synonymsByWord.get(exWord) || new Set((existing.synonyms || []).map((s) => s.toLowerCase().trim()));
+        return sharesSynonymRelation(w, itemSyns, exWord, exSyns);
+      });
+      if (conflictsWithChosen) continue;
+
+      chosen.push(item);
+      chosenIds.add(item.id);
+      chosenWords.add(w);
     }
   };
 
-  // Priority 1: Same POS, Level 1 & 2 (or Flagged)
-  addPool(samePosLevel1And2);
+  // Pass 1: Strict zero-keyword-overlap across priority pools (matches generate_data.py)
+  addPool(samePosLevel1And2, 0);
+  if (chosen.length < 3) addPool(samePosLevel3, 0);
+  if (chosen.length < 3) addPool(samePosLevel4, 0);
+  if (chosen.length < 3) addPool(ACADEMIC_FALLBACK_RECORDS[targetPos] || [], 0);
+  if (chosen.length < 3) addPool(samePosLevel0, 0);
 
-  // Priority 2: Same POS, Level 3
-  if (chosen.length < 3) {
-    addPool(samePosLevel3);
-  }
+  // Pass 2: Relax keyword overlap up to 1 token if pool is still short
+  if (chosen.length < 3) addPool(samePosLevel1And2, 1);
+  if (chosen.length < 3) addPool(samePosLevel3, 1);
+  if (chosen.length < 3) addPool(samePosLevel4, 1);
+  if (chosen.length < 3) addPool(ACADEMIC_FALLBACK_RECORDS[targetPos] || [], 1);
+  if (chosen.length < 3) addPool(samePosLevel0, 1);
 
-  // Priority 3: Same POS, Level 4
-  if (chosen.length < 3) {
-    addPool(samePosLevel4);
-  }
-
-  // Priority 4: Academic Core Fallback same POS
-  if (chosen.length < 3) {
-    const fallbackSamePos = ACADEMIC_FALLBACK_RECORDS[targetPos] || [];
-    addPool(fallbackSamePos);
-  }
-
-  // Last-resort fallback: Level 0 words same POS (only when no learned words exist yet, e.g. brand new user in Group 1)
-  if (chosen.length < 3) {
-    addPool(samePosLevel0);
-  }
-
-  // Fallback across other POS if still < 3
-  if (chosen.length < 3) {
+  // Pass 3: Cross-POS fallback only when permitted (e.g. Flash Recall)
+  if (allowCrossPosFallback && chosen.length < 3) {
     for (const [posKey, records] of Object.entries(ACADEMIC_FALLBACK_RECORDS)) {
       if (posKey !== targetPos) {
-        addPool(records);
+        addPool(records, 1);
         if (chosen.length >= 3) break;
       }
     }
   }
-  if (chosen.length < 3) {
-    addPool(otherPosMatches);
+  if (allowCrossPosFallback && chosen.length < 3) {
+    addPool(otherPosMatches, 1);
   }
 
   return chosen.slice(0, 3);

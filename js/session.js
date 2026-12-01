@@ -4,7 +4,7 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
-import { selectFlashDistractors, shuffleArray } from './distractor.js';
+import { ACADEMIC_FALLBACK_BY_WORD, selectFlashDistractors, shuffleArray } from './distractor.js';
 import { ensureWordRecord, getDueWordsAcrossAllGroups } from './storage.js';
 import { SRS_CONFIG } from './srs.js';
 
@@ -25,7 +25,14 @@ export class SessionManager {
     this.mode = mode;
 
     this.vocabById = new Map(vocabList.map((w) => [w.id, w]));
-    this.vocabByWord = new Map(vocabList.map((w) => [w.word.toLowerCase(), w]));
+    this.vocabByWordList = new Map();
+    for (const w of vocabList) {
+      const key = w.word.toLowerCase().trim();
+      if (!this.vocabByWordList.has(key)) {
+        this.vocabByWordList.set(key, []);
+      }
+      this.vocabByWordList.get(key).push(w);
+    }
     this.questionsByTargetId = new Map();
     for (const q of questionTemplates) {
       if (!this.questionsByTargetId.has(q.target_id)) {
@@ -364,18 +371,26 @@ export class SessionManager {
     // Pick a random template variant
     const tpl = templates[Math.floor(Math.random() * templates.length)];
 
-    // Select dynamic distractors using the distractor engine (same as Flash Recall)
-    // Fall back to template distractors if distractor engine returns empty
-    const dynamicDistractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData);
-    const distractorWords = (dynamicDistractors && dynamicDistractors.length > 0)
-      ? dynamicDistractors.map((d) => d.word)
-      : (tpl.distractors || []);
+    // Prefer pre-validated distractors from question_templates.jsonl (strictly POS-invariant & synonym-disjoint).
+    // Fall back to dynamic distractor engine (with cross-POS disabled) only if template distractors are invalid.
+    const validTplDistractors = Array.isArray(tpl.distractors)
+      ? tpl.distractors.filter((d) => d && d.toLowerCase().trim() !== tpl.correct_answer.toLowerCase().trim())
+      : [];
+
+    let distractorWords = validTplDistractors.slice(0, 3);
+    if (distractorWords.length < 3) {
+      const dynamicDistractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData, {
+        allowCrossPosFallback: false,
+      });
+      distractorWords = dynamicDistractors.map((d) => d.word);
+    }
 
     // Build the 4 options: 1 correct + 3 distractors
     const rawOptions = [
       {
         word: tpl.correct_answer,
         isCorrect: true,
+        targetId: targetWord.id,
       },
       ...distractorWords.map((dWord) => ({
         word: dWord,
@@ -383,9 +398,11 @@ export class SessionManager {
       })),
     ];
 
-    // Enrich options with definitions from vocab dictionary
+    // Enrich options with definitions from vocab dictionary (and academic fallback lookup)
     const enrichedOptions = rawOptions.map((opt) => {
-      const vocabEntry = this.vocabByWord.get(opt.word.toLowerCase());
+      const vocabEntry = opt.targetId
+        ? this.vocabById.get(opt.targetId)
+        : this.findVocabEntry(opt.word, targetWord.group);
       return {
         ...opt,
         pos: vocabEntry ? vocabEntry.pos : tpl.pos_required || '',
@@ -569,18 +586,53 @@ export class SessionManager {
   }
 
   /**
-   * Retrieves GRE context example sentence and translation for a word.
+   * Resolves a vocabulary entry by word text, preferring the closest group <= preferredGroup
+   * (handles Magoosh duplicate words such as 'cumbersome' in Group 11 & Group 22) and falling
+   * back to ACADEMIC_FALLBACK_BY_WORD.
    */
-  getWordExample(word) {
+  findVocabEntry(wordText, preferredGroup = null) {
+    if (!wordText) return null;
+    const key = wordText.toLowerCase().trim();
+    const candidates = this.vocabByWordList.get(key);
+    if (candidates && candidates.length > 0) {
+      if (preferredGroup !== null && candidates.length > 1) {
+        const exactGroup = candidates.find((c) => c.group === preferredGroup);
+        if (exactGroup) return exactGroup;
+        const priorGroup = candidates.find((c) => c.group <= preferredGroup);
+        if (priorGroup) return priorGroup;
+      }
+      return candidates[0];
+    }
+    return ACADEMIC_FALLBACK_BY_WORD.get(key) || null;
+  }
+
+  /**
+   * Retrieves a randomized GRE context example sentence and rationale for a word.
+   */
+  getWordExample(word, excludeTemplateId = null) {
     if (!word) return null;
-    const wordObj = typeof word === 'string' ? this.vocabByWord.get(word.toLowerCase()) : word;
+    const wordObj = typeof word === 'string' ? this.findVocabEntry(word, this.group) : word;
     if (!wordObj) return null;
     const templates = this.questionsByTargetId.get(wordObj.id);
     if (!templates || templates.length === 0) return null;
-    const template = templates[0];
-    const highlightedSentence = (template.sentence || '').replace(
+
+    const pool = excludeTemplateId && templates.length > 1
+      ? templates.filter((t) => t.id !== excludeTemplateId)
+      : templates;
+    const template = pool[Math.floor(Math.random() * pool.length)];
+
+    const safeWord = String(wordObj.word)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const safeSentence = String(template.sentence || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const highlightedSentence = safeSentence.replace(
       /\[BLANK\]/g,
-      `<strong class="highlight-target-word">${wordObj.word}</strong>`
+      `<strong class="highlight-target-word">${safeWord}</strong>`
     );
     return {
       sentence: highlightedSentence,
