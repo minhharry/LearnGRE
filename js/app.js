@@ -1432,8 +1432,14 @@ class AppController {
   }
 }
 
-// Initialize Application when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
+// Initialize Application when DOM is ready (supports deferred evaluation after top-level await)
+function bootstrapApp() {
   const app = new AppController();
   app.init();
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrapApp);
+} else {
+  bootstrapApp();
+}
