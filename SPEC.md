@@ -234,7 +234,6 @@ Không áp đặt 4 nhịp sóng cứng nhắc. Thuật toán phân bổ câu h�
   * Ràng buộc tiến trình: Chỉ lấy từ các nhóm đã tiếp cận (`Group <= N`), tuyệt đối không bốc từ các Group chưa học (`Group > N`).
   * **Ràng buộc cùng từ loại (POS Invariance):** Toàn bộ các ưu tiên chính đều bắt buộc 100% ứng viên phải có cùng từ loại (`pos`) với từ mục tiêu.
   * **Ưu tiên 1 (Cùng từ loại - Mức SRS Thấp / Đang học & Yếu):** Bốc từ các từ có `level === 1` hoặc `level === 2` hoặc bị gắn cờ lỗi (`flagged_error === true`) trong các nhóm đã mở khóa (`Group <= N`). Đây là nhóm từ vựng người học mới nạp hoặc hay nhầm lẫn, cần củng cố phản xạ nhận diện.
-    * *Ràng buộc đa dạng hóa (Intra-Group Cap):* Tối đa 1 từ cùng Group với từ mục tiêu được chọn vào bộ 3 distractors (nếu các Group trước có từ cùng từ loại) để triệt tiêu vĩnh viễn hiện tượng co cụm các từ ít từ loại (như 4 động từ ở Group 5).
   * **Ưu tiên 2 (Cùng từ loại - Mức SRS Trung bình):** Bổ sung từ các từ có `level === 3` (đang trong chu kỳ review 48h).
   * **Ưu tiên 3 (Cùng từ loại - Mức SRS Cao):** Bổ sung từ các từ có `level === 4` (đã thành thạo).
   * **Ưu tiên 4 (Dự phòng Cốt lõi - Academic Core Fallback):** Khi các nhóm đã học chưa đủ từ cùng từ loại (ví dụ người dùng mới bắt đầu Group 1), tự động bổ sung distractor cùng từ loại từ danh mục tĩnh ~25 từ học thuật thông dụng chuẩn GRE được cấu hình trong `scripts/config.json`.

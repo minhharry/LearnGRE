@@ -112,7 +112,7 @@ export const ACADEMIC_FALLBACK_RECORDS = {
 /**
  * Selects 3 high-quality distractors for Flash Recall & Text Completion for a target word.
  * Prioritizes candidates with low SRS levels (Levels 1, 2, then 3) having the same POS,
- * excluding Level 0 words from primary consideration, and enforcing intra-group diversity.
+ * excluding Level 0 words from primary consideration.
  *
  * @param {Object} targetWord - The target vocabulary item.
  * @param {Array<Object>} allVocabList - Full list of loaded vocabulary items.
@@ -236,85 +236,64 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
   }
 
   // Gather distractors prioritizing low SRS levels (Levels 1, 2, then 3):
-  // Priority 1: Same POS - Level 1 & 2 (or Flagged) [Max 1 intra-group distractor]
-  // Priority 2: Same POS - Level 3 (Reviewing) [Max 1 intra-group distractor]
-  // Priority 3: Same POS - Level 4 (Mastered) [Max 1 intra-group distractor]
+  // Priority 1: Same POS - Level 1 & 2 (or Flagged)
+  // Priority 2: Same POS - Level 3 (Reviewing)
+  // Priority 3: Same POS - Level 4 (Mastered)
   // Priority 4: Academic Core Fallback same POS (scripts/config.json)
-  // Relaxation: Relax intra-group cap if still < 3
   // Last resort: Same POS Level 0 (unseen words, e.g. when first starting Group 1)
   // Ultimate fallback: Academic Core Fallback across other POS & otherPosMatches
   const chosen = [];
   const chosenIds = new Set();
   const chosenWords = new Set();
-  let intraGroupCount = 0;
-  const MAX_INTRA_GROUP_DISTRACTORS = 1;
 
-  const addPool = (pool, enforceCap = true) => {
+  const addPool = (pool) => {
     const shuffled = shuffleArray(pool);
     for (const item of shuffled) {
       if (chosen.length >= 3) break;
       const w = item.word.toLowerCase().trim();
       if (!chosenIds.has(item.id) && !chosenWords.has(w) && isCandidateValid(item)) {
-        const isSameGroup = item.group === targetGroup;
-        if (enforceCap && isSameGroup && intraGroupCount >= MAX_INTRA_GROUP_DISTRACTORS) {
-          continue;
-        }
         chosen.push(item);
         chosenIds.add(item.id);
         chosenWords.add(w);
-        if (isSameGroup) {
-          intraGroupCount++;
-        }
       }
     }
   };
 
   // Priority 1: Same POS, Level 1 & 2 (or Flagged)
-  addPool(samePosLevel1And2, true);
+  addPool(samePosLevel1And2);
 
   // Priority 2: Same POS, Level 3
   if (chosen.length < 3) {
-    addPool(samePosLevel3, true);
+    addPool(samePosLevel3);
   }
 
   // Priority 3: Same POS, Level 4
   if (chosen.length < 3) {
-    addPool(samePosLevel4, true);
+    addPool(samePosLevel4);
   }
 
   // Priority 4: Academic Core Fallback same POS
   if (chosen.length < 3) {
     const fallbackSamePos = ACADEMIC_FALLBACK_RECORDS[targetPos] || [];
-    addPool(fallbackSamePos, false);
-  }
-
-  // Relax intra-group cap if still needed (for small groups or early stages like Group 1)
-  if (chosen.length < 3) {
-    addPool(samePosLevel1And2, false);
-  }
-  if (chosen.length < 3) {
-    addPool(samePosLevel3, false);
-  }
-  if (chosen.length < 3) {
-    addPool(samePosLevel4, false);
+    addPool(fallbackSamePos);
   }
 
   // Last-resort fallback: Level 0 words same POS (only when no learned words exist yet, e.g. brand new user in Group 1)
   if (chosen.length < 3) {
-    addPool(samePosLevel0, false);
+    addPool(samePosLevel0);
   }
 
   // Fallback across other POS if still < 3
   if (chosen.length < 3) {
     for (const [posKey, records] of Object.entries(ACADEMIC_FALLBACK_RECORDS)) {
       if (posKey !== targetPos) {
-        addPool(records, false);
+        addPool(records);
         if (chosen.length >= 3) break;
       }
     }
   }
   if (chosen.length < 3) {
-    addPool(otherPosMatches, false);
+    addPool(otherPosMatches);
   }
 
   return chosen.slice(0, 3);
