@@ -4,22 +4,23 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
+import { APP_CONFIG } from './config.js';
+
+const srsConfigData = APP_CONFIG.srs || {};
+
 export const SRS_CONFIG = {
   intervals_hours: {
-    level_1: 4,
-    level_2: 24,
-    level_3: 48,
-    level_4: 96,
+    ...(srsConfigData.intervals_hours || {}),
   },
-  level_4_extension_hours: 168, // 7 days
-  penalty_reset_hours: 1,
-  due_lookahead_ms: 15 * 60 * 1000, // 15 minutes lookahead window for due reviews
-  mastery_consecutive_correct: 3,
-  fluent_recall_multiplier: 1.8,
-  blind_tap_threshold_seconds: 1.2,
-  flash_recall_expected_seconds: 3.0,
-  text_completion_base_expected_seconds: 3.5,
-  text_completion_word_time_multiplier: 0.22,
+  level_4_extension_hours: srsConfigData.level_4_extension_hours,
+  penalty_reset_hours: srsConfigData.penalty_reset_hours,
+  due_lookahead_ms: (srsConfigData.due_lookahead_minutes ?? 0) * 60 * 1000,
+  mastery_consecutive_correct: srsConfigData.mastery_consecutive_correct,
+  fluent_recall_multiplier: srsConfigData.fluent_recall_multiplier,
+  blind_tap_threshold_seconds: srsConfigData.blind_tap_threshold_seconds,
+  flash_recall_expected_seconds: srsConfigData.flash_recall_expected_seconds,
+  text_completion_base_expected_seconds: srsConfigData.text_completion_base_expected_seconds,
+  text_completion_word_time_multiplier: srsConfigData.text_completion_word_time_multiplier,
 };
 
 /**

@@ -1,14 +1,16 @@
-const CACHE_NAME = 'learngre-v3';
+const CACHE_NAME = 'learngre-v4';
 const FONT_CACHE_NAME = 'learngre-fonts';
 
 // Static application assets to pre-cache on install
 const PRECACHE_ASSETS = [
   './',
   './index.html',
+  './scripts/config.json',
   './css/base.css',
   './css/layout.css',
   './css/components.css',
   './css/responsive.css',
+  './js/config.js',
   './js/app.js',
   './js/storage.js',
   './js/srs.js',
@@ -103,6 +105,7 @@ self.addEventListener('fetch', (event) => {
     event.request.destination === 'style' ||
     requestUrl.pathname.endsWith('.js') ||
     requestUrl.pathname.endsWith('.css') ||
+    requestUrl.pathname.endsWith('.json') ||
     requestUrl.pathname.endsWith('.jsonl')
   ) {
     event.respondWith(

@@ -4,10 +4,41 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
+import { APP_CONFIG } from './config.js';
 import { SRS_CONFIG } from './srs.js';
 
-export const STORAGE_KEY = 'GRE_PROGRESS_DATA';
-export const BACKUP_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+const storageConfig = APP_CONFIG.storage || {};
+const generationConfig = APP_CONFIG.generation || {};
+const uiConfig = APP_CONFIG.ui || {};
+const audioDefaults = uiConfig.audio_defaults || {};
+const sessionConfig = APP_CONFIG.session || {};
+
+export const STORAGE_KEY = storageConfig.storage_key;
+export const SCHEMA_VERSION = storageConfig.schema_version;
+export const BACKUP_INTERVAL_MS = (storageConfig.backup_interval_days ?? 0) * 24 * 60 * 60 * 1000;
+
+/**
+ * Builds default UI preferences from scripts/config.json.
+ */
+function createDefaultUiPrefs() {
+  const defaultModes = sessionConfig.question_modes_default || {};
+  return {
+    sidebar_width: uiConfig.sidebar_default_width,
+    study_mode: uiConfig.default_study_mode,
+    theme: uiConfig.default_theme,
+    auto_audio: audioDefaults.auto_audio,
+    audio_volume: audioDefaults.volume,
+    audio_rate: audioDefaults.rate,
+    audio_pitch: audioDefaults.pitch,
+    preferred_voice_name: audioDefaults.preferred_voice_name ?? '',
+    question_modes: {
+      flash_recall: defaultModes.flash_recall !== false,
+      reverse_flash_recall: defaultModes.reverse_flash_recall !== false,
+      text_completion: defaultModes.text_completion !== false,
+      speed_match: defaultModes.speed_match !== false,
+    },
+  };
+}
 
 /**
  * Returns today's date formatted as YYYY-MM-DD.
@@ -25,33 +56,19 @@ export function getTodayDateString() {
  */
 export function createDefaultState() {
   const today = getTodayDateString();
+  const defaultGroup = generationConfig.default_group;
   return {
-    version: '4.0',
+    version: SCHEMA_VERSION,
     last_backup: new Date().toISOString(),
     progression: {
-      current_group: 1,
-      unlocked_groups: [1],
+      current_group: defaultGroup,
+      unlocked_groups: [defaultGroup],
       daily_streak: 1,
       last_active_date: today,
       today_sessions_count: 0,
       today_sessions_date: today,
     },
-    ui_prefs: {
-      sidebar_width: 320,
-      study_mode: 'guided', // 'guided' | 'cram'
-      theme: 'dark', // 'dark' (xanh đen) | 'light' (xanh trắng)
-      auto_audio: true, // Auto pronounce vocabulary on card/question transitions
-      audio_volume: 1.0, // Full hardware volume scale (0.0 - 1.0)
-      audio_rate: 0.95, // Academic articulation rate
-      audio_pitch: 1.05, // Formant projection boost for high intelligibility
-      preferred_voice_name: '', // Empty means auto-detect loudest, highest clarity voice
-      question_modes: {
-        flash_recall: true, // Flash Recall (Word -> Meaning)
-        reverse_flash_recall: true, // Reverse Flash Recall (Meaning -> Word)
-        text_completion: true, // Text Completion (Context sentences)
-        speed_match: true, // Speed Match warm-up in session
-      },
-    },
+    ui_prefs: createDefaultUiPrefs(),
     words: {},
     activity: {},
   };
@@ -70,12 +87,12 @@ export function loadProgressData() {
     }
 
     const data = JSON.parse(raw);
-    if (!data.version || data.version !== '4.0') {
+    if (!data.version || data.version !== SCHEMA_VERSION) {
       // Migrate or re-initialize if version mismatch
       const migratedState = {
         ...createDefaultState(),
         ...data,
-        version: '4.0',
+        version: SCHEMA_VERSION,
       };
       if (!migratedState.activity) {
         migratedState.activity = {};
@@ -84,58 +101,41 @@ export function loadProgressData() {
       return migratedState;
     }
 
+    const defaultPrefs = createDefaultUiPrefs();
     if (!data.ui_prefs || typeof data.ui_prefs !== 'object') {
-      data.ui_prefs = {
-        sidebar_width: 320,
-        study_mode: 'guided',
-        theme: 'dark',
-        auto_audio: true,
-        audio_volume: 1.0,
-        audio_rate: 0.95,
-        audio_pitch: 1.05,
-        preferred_voice_name: '',
-        question_modes: {
-          flash_recall: true,
-          reverse_flash_recall: true,
-          text_completion: true,
-          speed_match: true,
-        },
-      };
+      data.ui_prefs = defaultPrefs;
     } else {
+      if (data.ui_prefs.sidebar_width === undefined) {
+        data.ui_prefs.sidebar_width = defaultPrefs.sidebar_width;
+      }
+      if (data.ui_prefs.study_mode === undefined) {
+        data.ui_prefs.study_mode = defaultPrefs.study_mode;
+      }
+      if (data.ui_prefs.theme === undefined) {
+        data.ui_prefs.theme = defaultPrefs.theme;
+      }
       if (data.ui_prefs.auto_audio === undefined) {
-        data.ui_prefs.auto_audio = true;
+        data.ui_prefs.auto_audio = defaultPrefs.auto_audio;
       }
       if (data.ui_prefs.audio_volume === undefined) {
-        data.ui_prefs.audio_volume = 1.0;
+        data.ui_prefs.audio_volume = defaultPrefs.audio_volume;
       }
       if (data.ui_prefs.audio_rate === undefined) {
-        data.ui_prefs.audio_rate = 0.95;
+        data.ui_prefs.audio_rate = defaultPrefs.audio_rate;
       }
       if (data.ui_prefs.audio_pitch === undefined) {
-        data.ui_prefs.audio_pitch = 1.05;
+        data.ui_prefs.audio_pitch = defaultPrefs.audio_pitch;
       }
       if (data.ui_prefs.preferred_voice_name === undefined) {
-        data.ui_prefs.preferred_voice_name = '';
+        data.ui_prefs.preferred_voice_name = defaultPrefs.preferred_voice_name;
       }
       if (!data.ui_prefs.question_modes || typeof data.ui_prefs.question_modes !== 'object') {
-        data.ui_prefs.question_modes = {
-          flash_recall: true,
-          reverse_flash_recall: true,
-          text_completion: true,
-          speed_match: true,
-        };
+        data.ui_prefs.question_modes = defaultPrefs.question_modes;
       } else {
-        if (data.ui_prefs.question_modes.flash_recall === undefined) {
-          data.ui_prefs.question_modes.flash_recall = true;
-        }
-        if (data.ui_prefs.question_modes.reverse_flash_recall === undefined) {
-          data.ui_prefs.question_modes.reverse_flash_recall = true;
-        }
-        if (data.ui_prefs.question_modes.text_completion === undefined) {
-          data.ui_prefs.question_modes.text_completion = true;
-        }
-        if (data.ui_prefs.question_modes.speed_match === undefined) {
-          data.ui_prefs.question_modes.speed_match = true;
+        for (const modeKey of Object.keys(defaultPrefs.question_modes)) {
+          if (data.ui_prefs.question_modes[modeKey] === undefined) {
+            data.ui_prefs.question_modes[modeKey] = defaultPrefs.question_modes[modeKey];
+          }
         }
       }
     }
@@ -309,7 +309,7 @@ export async function decodeProgressCode(base64Code) {
     if (!parsed || typeof parsed !== 'object' || !parsed.words) {
       throw new Error('Dữ liệu không đúng định dạng: thiếu danh sách từ.');
     }
-    parsed.version = '4.0';
+    parsed.version = SCHEMA_VERSION;
     parsed.last_backup = new Date().toISOString();
     saveProgressData(parsed);
     return { success: true, data: parsed };
@@ -327,7 +327,7 @@ export function importProgressJson(jsonString) {
     if (!parsed || typeof parsed !== 'object' || !parsed.words) {
       throw new Error('Invalid JSON format: missing words property.');
     }
-    parsed.version = '4.0';
+    parsed.version = SCHEMA_VERSION;
     parsed.last_backup = new Date().toISOString();
     saveProgressData(parsed);
     return { success: true, data: parsed };

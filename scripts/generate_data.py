@@ -278,19 +278,6 @@ PART_OF_SPEECH_TAG_MAPPING: Dict[str, str] = {
     "adv": "D",
 }
 
-FALLBACK_VIETNAMESE_GLOSS: Dict[str, str] = {
-    "arcane": "bí ẩn, huyền bí, khó hiểu",
-    "hodgepodge": "mớ hỗn tạp, mớ linh tinh, mớ xà bần",
-    "elitist": "tinh hoa, coi mình là tinh hoa, phân biệt giai cấp",
-    "exploitative": "bóc lột, lợi dụng, trục lợi",
-    "crestfallen": "ỉu xìu, nản lòng, thất vọng, ủ rũ",
-    "cataclysmic": "thảm họa, biến động dữ dội, tàn khốc",
-    "duplicitous": "gian dối, hai mặt, lừa gạt",
-    "serendipitous": "tình cờ may mắn, ngẫu nhiên may mắn",
-    "diminutive": "nhỏ bé, bé tí, tí hon",
-    "comity": "sự hòa thuận, tình bằng hữu, phép lịch sự",
-}
-
 
 def strip_leading_parenthetical_segments(raw_text: str) -> str:
     """Strip any leading parenthesized metadata tags, including nested parentheses."""
@@ -425,6 +412,7 @@ def get_vietnamese_gloss(
     lemmatizer: WordNetLemmatizer,
     target_pos: Optional[str] = None,
     max_gloss_senses: int = 2,
+    fallback_vi_gloss: Optional[Dict[str, str]] = None,
 ) -> str:
     """
     Retrieve concise, natural Vietnamese gloss from the loaded dictionary database.
@@ -452,8 +440,9 @@ def get_vietnamese_gloss(
             matched_entries = dictionary_entries[candidate_key]
             break
 
-    if not matched_entries and normalized_word in FALLBACK_VIETNAMESE_GLOSS:
-        return FALLBACK_VIETNAMESE_GLOSS[normalized_word]
+    fallback_gloss_map = fallback_vi_gloss or {}
+    if not matched_entries and normalized_word in fallback_gloss_map:
+        return fallback_gloss_map[normalized_word]
 
     target_database_pos = (
         PART_OF_SPEECH_TAG_MAPPING.get(target_pos.lower()) if target_pos else None
@@ -482,8 +471,8 @@ def get_vietnamese_gloss(
             if len(cleaned_meanings) >= max_gloss_senses:
                 break
 
-    if not cleaned_meanings and normalized_word in FALLBACK_VIETNAMESE_GLOSS:
-        return FALLBACK_VIETNAMESE_GLOSS[normalized_word]
+    if not cleaned_meanings and normalized_word in fallback_gloss_map:
+        return fallback_gloss_map[normalized_word]
 
     return ", ".join(cleaned_meanings)
 
@@ -672,6 +661,7 @@ def normalize_vocabulary_entries(
     max_synonyms = int(vocab_gen_config.get("max_synonyms", 4))
     max_antonyms = int(vocab_gen_config.get("max_antonyms", 3))
     max_vi_gloss_senses = int(vocab_gen_config.get("max_vi_gloss_senses", 2))
+    fallback_vi_gloss = vocab_gen_config.get("fallback_vi_gloss", {})
 
     paths_config = configuration.get("paths", {})
     dictionary_database_path = Path(
@@ -770,6 +760,7 @@ def normalize_vocabulary_entries(
                 lemmatizer=WORDNET_LEMMATIZER,
                 target_pos=detected_pos,
                 max_gloss_senses=max_vi_gloss_senses,
+                fallback_vi_gloss=fallback_vi_gloss,
             )
 
             vocabulary_record = {
@@ -829,14 +820,17 @@ def build_bidirectional_synonym_graph(
 
 
 def extract_definition_content_keywords(
-    definitions: List[str], vi_gloss: str, stopwords: Set[str]
+    definitions: List[str],
+    vi_gloss: str,
+    stopwords: Set[str],
+    min_keyword_length: int = 3,
 ) -> Set[str]:
     """Extract content words from English definitions and Vietnamese gloss, excluding stopwords."""
     combined_text = " ".join(definitions) + " " + vi_gloss
     extracted_tokens = re.findall(r"[\w]+", combined_text.lower())
     content_keywords: Set[str] = set()
     for token in extracted_tokens:
-        if len(token) >= 3 and token not in stopwords:
+        if len(token) >= min_keyword_length and token not in stopwords:
             content_keywords.add(token)
     return content_keywords
 
@@ -848,6 +842,8 @@ def select_text_completion_distractors(
     academic_fallback_words: Dict[str, List[str]],
     definition_stopwords: Set[str],
     word_to_group: Optional[Dict[str, int]] = None,
+    distractor_count: int = 3,
+    min_keyword_length: int = 3,
 ) -> List[str]:
     """
     Select exactly 3 pedagogically sound distractors for Text Completion question:
@@ -891,6 +887,7 @@ def select_text_completion_distractors(
         target_record.get("definitions", []),
         target_record.get("vi_gloss", ""),
         definition_stopwords,
+        min_keyword_length=min_keyword_length,
     )
 
     # Target antonyms set
@@ -924,6 +921,7 @@ def select_text_completion_distractors(
             candidate_record.get("definitions", []),
             candidate_record.get("vi_gloss", ""),
             definition_stopwords,
+            min_keyword_length=min_keyword_length,
         )
         keyword_overlap = target_content_keywords.intersection(
             candidate_content_keywords
@@ -968,22 +966,22 @@ def select_text_completion_distractors(
 
     # Priority 1: Fill from intra-group candidates
     for candidate_record in priority_one_candidates:
-        if len(selected_distractors) >= 3:
+        if len(selected_distractors) >= distractor_count:
             break
         try_add_distractor(candidate_record["word"])
 
     # Priority 2: Fill from prior-group candidates
-    if len(selected_distractors) < 3:
+    if len(selected_distractors) < distractor_count:
         for candidate_record in priority_two_candidates:
-            if len(selected_distractors) >= 3:
+            if len(selected_distractors) >= distractor_count:
                 break
             try_add_distractor(candidate_record["word"])
 
     # Priority 3: Fill from academic core fallback words (avoiding future groups)
-    if len(selected_distractors) < 3:
+    if len(selected_distractors) < distractor_count:
         fallback_pool = academic_fallback_words.get(target_pos, [])
         for fallback_word in fallback_pool:
-            if len(selected_distractors) >= 3:
+            if len(selected_distractors) >= distractor_count:
                 break
             fw_clean = fallback_word.lower().strip()
             fw_group = word_to_group.get(fw_clean)
@@ -992,10 +990,10 @@ def select_text_completion_distractors(
             try_add_distractor(fallback_word)
 
     # Fallback to general academic fallback words if POS list is exhausted
-    if len(selected_distractors) < 3:
+    if len(selected_distractors) < distractor_count:
         for pos_key, word_list in academic_fallback_words.items():
             for fallback_word in word_list:
-                if len(selected_distractors) >= 3:
+                if len(selected_distractors) >= distractor_count:
                     break
                 fw_clean = fallback_word.lower().strip()
                 fw_group = word_to_group.get(fw_clean)
@@ -1003,10 +1001,10 @@ def select_text_completion_distractors(
                     continue
                 try_add_distractor(fallback_word)
 
-    # Verification: Ensure exactly 3 distractors
-    if len(selected_distractors) != 3:
+    # Verification: Ensure exact distractor count
+    if len(selected_distractors) != distractor_count:
         raise ValueError(
-            f"Could not find exactly 3 distractors for word '{target_word}' (found {len(selected_distractors)})."
+            f"Could not find exactly {distractor_count} distractors for word '{target_word}' (found {len(selected_distractors)})."
         )
 
     return selected_distractors
@@ -1036,9 +1034,12 @@ def generate_text_completion_questions(
     top_p = float(llm_config.get("top_p", 0.80))
     presence_penalty = float(llm_config.get("presence_penalty", 1.5))
     enable_thinking = bool(llm_config["enable_thinking"])
+    max_sentence_attempts_cfg = int(llm_config.get("max_sentence_attempts", 3))
     effective_concurrency = int(concurrency if concurrency is not None else llm_config.get("concurrency", 4))
 
     distractor_config = configuration["distractors"]
+    distractor_count = int(distractor_config.get("distractor_count", 3))
+    min_keyword_length = int(distractor_config.get("definition_min_keyword_length", 3))
     academic_fallback_words: Dict[str, List[str]] = distractor_config.get(
         "academic_fallback_words", {}
     )
@@ -1233,7 +1234,7 @@ def generate_text_completion_questions(
                 if isinstance(derivative, str) and derivative.lower().strip() != target_word.lower()
             }
 
-            max_sentence_attempts = 3
+            max_sentence_attempts = max_sentence_attempts_cfg
             normalized_sentence = ""
             final_clue = ""
             final_rationale = ""
@@ -1324,13 +1325,15 @@ def generate_text_completion_questions(
                 synonym_clusters=synonym_clusters,
                 academic_fallback_words=academic_fallback_words,
                 definition_stopwords=definition_stopwords,
+                distractor_count=distractor_count,
+                min_keyword_length=min_keyword_length,
             )
 
             # Automated Integrity Assertion
-            assert len(distractors) == 3, f"Must have exactly 3 distractors for {question_id}"
+            assert len(distractors) == distractor_count, f"Must have exactly {distractor_count} distractors for {question_id}"
             four_choices = [target_word] + distractors
             assert (
-                len(set(four_choices)) == 4
+                len(set(four_choices)) == distractor_count + 1
             ), f"Distractors must be unique and distinct from answer for {question_id}: {four_choices}"
 
             target_cluster = synonym_clusters.get(target_word, {target_word})
@@ -1405,6 +1408,7 @@ def generate_text_completion_questions(
 def run_comprehensive_integrity_check(
     vocab_jsonl_path: Path,
     question_templates_jsonl_path: Path,
+    distractor_count: int = 3,
 ) -> None:
     """Validate 100% of generated records for consistency, schema adherence, and synonym disjointness."""
 
@@ -1438,15 +1442,15 @@ def run_comprehensive_integrity_check(
                 f"{question_id}: Missing '[BLANK]' placeholder in sentence."
             )
 
-        if len(distractors) != 3:
+        if len(distractors) != distractor_count:
             validation_errors.append(
-                f"{question_id}: Distractor count is {len(distractors)}, expected 3."
+                f"{question_id}: Distractor count is {len(distractors)}, expected {distractor_count}."
             )
 
         all_options = [correct_answer] + distractors
-        if len(set(all_options)) != 4:
+        if len(set(all_options)) != distractor_count + 1:
             validation_errors.append(
-                f"{question_id}: Options are not 4 unique words: {all_options}."
+                f"{question_id}: Options are not {distractor_count + 1} unique words: {all_options}."
             )
 
         target_cluster = synonym_clusters.get(correct_answer, {correct_answer})
@@ -1545,12 +1549,20 @@ def main() -> None:
     """Main execution entry point."""
     configure_terminal_encoding()
 
-    config_file_path = Path("scripts/config.json")
+    config_pre_parser = argparse.ArgumentParser(add_help=False)
+    config_pre_parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("scripts/config.json"),
+    )
+    pre_args, _ = config_pre_parser.parse_known_args()
+    config_file_path = pre_args.config
     configuration = load_runtime_configuration(config_file_path)
 
     cli_arguments = parse_command_line_arguments(configuration)
 
     paths_config = configuration["paths"]
+    distractor_count = int(configuration.get("distractors", {}).get("distractor_count", 3))
     wordbank_csv_path = Path(paths_config["wordbank_csv"])
     vocab_jsonl_path = Path(paths_config["vocab_jsonl"])
     question_templates_jsonl_path = Path(paths_config["question_templates_jsonl"])
@@ -1559,6 +1571,7 @@ def main() -> None:
         run_comprehensive_integrity_check(
             vocab_jsonl_path=vocab_jsonl_path,
             question_templates_jsonl_path=question_templates_jsonl_path,
+            distractor_count=distractor_count,
         )
         return
 
@@ -1612,6 +1625,7 @@ def main() -> None:
     run_comprehensive_integrity_check(
         vocab_jsonl_path=vocab_jsonl_path,
         question_templates_jsonl_path=question_templates_jsonl_path,
+        distractor_count=distractor_count,
     )
 
     sys.stdout.write("Pipeline execution completed successfully.\n")

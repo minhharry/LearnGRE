@@ -4,9 +4,14 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
+import { APP_CONFIG } from './config.js';
 import { ACADEMIC_FALLBACK_BY_WORD, selectFlashDistractors, shuffleArray } from './distractor.js';
 import { ensureWordRecord, getDueWordsAcrossAllGroups } from './storage.js';
 import { SRS_CONFIG } from './srs.js';
+
+const sessionConfig = APP_CONFIG.session || {};
+const generationConfig = APP_CONFIG.generation || {};
+const distractorConfig = APP_CONFIG.distractors || {};
 
 export class SessionManager {
   /**
@@ -65,20 +70,24 @@ export class SessionManager {
     const nowIso = new Date().toISOString();
     const groupWords = this.allVocab.filter((w) => w.group === this.group);
 
+    const speedMatchPairs = sessionConfig.speed_match_pair_count;
+    const allDueFallbackSize = sessionConfig.all_due_fallback_size;
+    const errorsFallbackSize = sessionConfig.errors_fallback_size;
+
     // If 'all_due' mode: focus on all words due for SRS review across all groups
     if (this.mode === 'all_due') {
       const dueWords = getDueWordsAcrossAllGroups(this.allVocab, this.storageData);
-      const selectedWords = dueWords.length > 0 ? shuffleArray(dueWords) : groupWords.slice(0, 8);
+      const selectedWords = dueWords.length > 0 ? shuffleArray(dueWords) : groupWords.slice(0, allDueFallbackSize);
 
-      // Warm-up: 1 Speed Match (4 pairs) if >= 4 words and speed_match is enabled
+      // Warm-up: 1 Speed Match if >= speedMatchPairs words and speed_match is enabled
       const enableSpeedMatch = this.isSpeedMatchEnabled();
-      if (enableSpeedMatch && selectedWords.length >= 4) {
-        const warmUpWords = selectedWords.slice(0, 4);
+      if (enableSpeedMatch && selectedWords.length >= speedMatchPairs) {
+        const warmUpWords = selectedWords.slice(0, speedMatchPairs);
         this.queue.push(this.createSpeedMatchQuestion(warmUpWords));
 
         // Core: Random among enabled types for ALL due words
         // Move warm-up words to the end of core questions to avoid immediate recency bias
-        const remainingWords = selectedWords.slice(4);
+        const remainingWords = selectedWords.slice(speedMatchPairs);
         const coreWords = [...remainingWords, ...shuffleArray(warmUpWords)];
         for (let i = 0; i < coreWords.length; i++) {
           const word = coreWords[i];
@@ -101,7 +110,7 @@ export class SessionManager {
         return rec && rec.flagged_error;
       });
 
-      const selected = flaggedWords.length > 0 ? flaggedWords : groupWords.slice(0, 8);
+      const selected = flaggedWords.length > 0 ? flaggedWords : groupWords.slice(0, errorsFallbackSize);
       for (const word of selected) {
         this.queue.push(this.createQuestionForWord(word));
       }
@@ -129,7 +138,8 @@ export class SessionManager {
 
     // 2. Prior groups words (w.group < this.group): collect words that are due for review or flagged
     const priorReviewPool = [];
-    if (this.group > 1) {
+    const defaultGroup = generationConfig.default_group;
+    if (this.group > defaultGroup) {
       const priorWords = this.allVocab.filter((w) => w.group < this.group);
       for (const word of priorWords) {
         const rec = this.storageData.words[word.id];
@@ -139,50 +149,55 @@ export class SessionManager {
       }
     }
 
-    // Determine target words for this session (~10 - 14 items)
+    // Determine target words for this session using configured pool allocations
+    const targetSessionSize = sessionConfig.target_session_size;
+    const maxReviewSlots = sessionConfig.max_review_slots;
+    const maxCurrentReviews = sessionConfig.max_current_group_reviews;
+    const maxPriorReviews = sessionConfig.max_prior_group_reviews;
+    const minSessionWords = sessionConfig.min_session_words_threshold;
+    const fallbackSampleSize = sessionConfig.fallback_group_sample_size;
     const targetWords = [];
 
     // 1. High priority: Review pool
-    // Prioritize current group review words (up to 3-4), then include due review words from prior groups
     const shuffledCurrentReviews = shuffleArray(reviewPool);
     const shuffledPriorReviews = shuffleArray(priorReviewPool);
 
-    // Pick up to 3 from current group reviews
-    targetWords.push(...shuffledCurrentReviews.slice(0, 3));
+    // Pick from current group reviews
+    targetWords.push(...shuffledCurrentReviews.slice(0, maxCurrentReviews));
 
-    // Pick due review words from prior groups (up to 3) to prevent forgetting earlier groups
-    const remainingForPriorReview = Math.min(3, 5 - targetWords.length);
+    // Pick due review words from prior groups to prevent forgetting earlier groups
+    const remainingForPriorReview = Math.min(maxPriorReviews, maxReviewSlots - targetWords.length);
     if (remainingForPriorReview > 0) {
       targetWords.push(...shuffledPriorReviews.slice(0, remainingForPriorReview));
     }
 
-    // If still room in review allocation (max 5), fill with remaining current group reviews or prior reviews
-    if (targetWords.length < 5) {
-      const extraCurrent = shuffledCurrentReviews.slice(3);
-      const remainingSlots = 5 - targetWords.length;
+    // If still room in review allocation, fill with remaining current group reviews or prior reviews
+    if (targetWords.length < maxReviewSlots) {
+      const extraCurrent = shuffledCurrentReviews.slice(maxCurrentReviews);
+      const remainingSlots = maxReviewSlots - targetWords.length;
       targetWords.push(...extraCurrent.slice(0, remainingSlots));
     }
-    if (targetWords.length < 5) {
+    if (targetWords.length < maxReviewSlots) {
       const extraPrior = shuffledPriorReviews.slice(remainingForPriorReview);
-      const remainingSlots = 5 - targetWords.length;
+      const remainingSlots = maxReviewSlots - targetWords.length;
       targetWords.push(...extraPrior.slice(0, remainingSlots));
     }
 
     // 2. New words pool from current group (prioritized to introduce unseen words in group)
-    const remainingForNew = Math.min(newWordsPool.length, 12 - targetWords.length);
+    const remainingForNew = Math.min(newWordsPool.length, targetSessionSize - targetWords.length);
     if (remainingForNew > 0) {
       targetWords.push(...shuffleArray(newWordsPool).slice(0, remainingForNew));
     }
 
     // 3. Active learning drill from current group (words not yet due for formal review)
-    const remainingForLearning = 12 - targetWords.length;
+    const remainingForLearning = targetSessionSize - targetWords.length;
     if (remainingForLearning > 0) {
       targetWords.push(...shuffleArray(learningPool).slice(0, remainingForLearning));
     }
 
     // Fallback if targetWords is small: pick any from group
-    if (targetWords.length < 4) {
-      targetWords.push(...shuffleArray(groupWords).slice(0, 6));
+    if (targetWords.length < minSessionWords) {
+      targetWords.push(...shuffleArray(groupWords).slice(0, fallbackSampleSize));
     }
 
     // Collect new words (Level 0) present in this session for pre-session flashcard intro
@@ -199,24 +214,27 @@ export class SessionManager {
 
     // Mode: Speed Match Only
     if (this.mode === 'speed_match_only') {
-      const pool = targetWords.length >= 4 ? targetWords : groupWords;
-      const chunks = Math.min(3, Math.floor(pool.length / 4));
+      const pool = targetWords.length >= speedMatchPairs ? targetWords : groupWords;
+      const chunks = Math.min(
+        sessionConfig.speed_match_only_max_rounds,
+        Math.floor(pool.length / speedMatchPairs)
+      );
       for (let i = 0; i < chunks; i++) {
-        const slice = pool.slice(i * 4, (i + 1) * 4);
+        const slice = pool.slice(i * speedMatchPairs, (i + 1) * speedMatchPairs);
         this.queue.push(this.createSpeedMatchQuestion(slice));
       }
       return;
     }
 
-    // Warm-up: 1 Speed Match (4 pairs) if >= 4 words available and speed_match is enabled
+    // Warm-up: 1 Speed Match if enough words available and speed_match is enabled
     const enableSpeedMatch = this.isSpeedMatchEnabled();
-    if (enableSpeedMatch && targetWords.length >= 4) {
-      const warmUpWords = targetWords.slice(0, 4);
+    if (enableSpeedMatch && targetWords.length >= speedMatchPairs) {
+      const warmUpWords = targetWords.slice(0, speedMatchPairs);
       this.queue.push(this.createSpeedMatchQuestion(warmUpWords));
 
       // Core: Random among enabled question types (TC, Flash Recall, Reverse Flash Recall)
       // Move warm-up words to the end of the session to test delayed recall instead of immediate recency
-      const remainingTargetWords = targetWords.slice(4);
+      const remainingTargetWords = targetWords.slice(speedMatchPairs);
       const coreWords = [...remainingTargetWords, ...shuffleArray(warmUpWords)];
       for (let i = 0; i < coreWords.length; i++) {
         const word = coreWords[i];
@@ -373,12 +391,13 @@ export class SessionManager {
 
     // Prefer pre-validated distractors from question_templates.jsonl (strictly POS-invariant & synonym-disjoint).
     // Fall back to dynamic distractor engine (with cross-POS disabled) only if template distractors are invalid.
+    const distractorCount = distractorConfig.distractor_count;
     const validTplDistractors = Array.isArray(tpl.distractors)
       ? tpl.distractors.filter((d) => d && d.toLowerCase().trim() !== tpl.correct_answer.toLowerCase().trim())
       : [];
 
-    let distractorWords = validTplDistractors.slice(0, 3);
-    if (distractorWords.length < 3) {
+    let distractorWords = validTplDistractors.slice(0, distractorCount);
+    if (distractorWords.length < distractorCount) {
       const dynamicDistractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData, {
         allowCrossPosFallback: false,
       });
@@ -564,12 +583,13 @@ export class SessionManager {
       if (lvl === 0) level0++;
     }
 
-    const TOTAL_GROUPS = 32;
-    const isLastGroup = this.group >= TOTAL_GROUPS;
+    const totalGroups = generationConfig.total_groups;
+    const masteryThreshold = generationConfig.mastery_threshold_percent;
+    const isLastGroup = this.group >= totalGroups;
 
     const groupMasteryPercent = groupWords.length > 0 ? Math.round((level3Or4 / groupWords.length) * 100) : 0;
     const canUnlockNext = this.mode === 'standard' && level0 === 0 && !isLastGroup;
-    const isAllCompleted = this.mode === 'standard' && groupMasteryPercent >= 85 && level0 === 0 && isLastGroup;
+    const isAllCompleted = this.mode === 'standard' && groupMasteryPercent >= masteryThreshold && level0 === 0 && isLastGroup;
 
     return {
       totalAnswered,

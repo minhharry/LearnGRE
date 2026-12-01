@@ -3,6 +3,7 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
+import { APP_CONFIG, CONFIG_LOAD_STATUS } from './config.js';
 import {
   loadProgressData,
   saveProgressData,
@@ -19,6 +20,12 @@ import {
 } from './storage.js';
 import { evaluateWordAnswer } from './srs.js';
 import { SessionManager } from './session.js';
+
+const generationConfig = APP_CONFIG.generation || {};
+const uiConfig = APP_CONFIG.ui || {};
+const audioDefaults = uiConfig.audio_defaults || {};
+const sessionConfig = APP_CONFIG.session || {};
+const pathsConfig = APP_CONFIG.paths || {};
 import {
   playPronunciation,
   renderTopBar,
@@ -52,7 +59,7 @@ class AppController {
     this.vocabList = [];
     this.questionTemplates = [];
     this.storageData = loadProgressData();
-    this.currentGroup = this.storageData.progression.current_group || 1;
+    this.currentGroup = this.storageData.progression.current_group || generationConfig.default_group;
     this.activeSession = null;
     this.currentQuestionState = null;
     this.currentView = 'dashboard'; // 'dashboard' (default) | 'overview' | 'session' | 'errors'
@@ -69,16 +76,16 @@ class AppController {
     this.bindSplitResizer();
     this.applySidebarWidth();
 
-    // Apply stored theme (default to dark theme: monochrome xanh đen)
-    const initialTheme = this.storageData.ui_prefs.theme || 'dark';
+    // Apply stored theme from config defaults
+    const initialTheme = this.storageData.ui_prefs.theme || uiConfig.default_theme;
     this.applyTheme(initialTheme);
 
-    // Initialize speech synthesis preferences with full loudness and optimal projection
+    // Initialize speech synthesis preferences from config defaults
     updateSpeechPreferences({
-      volume: this.storageData.ui_prefs.audio_volume ?? 1.0,
-      rate: this.storageData.ui_prefs.audio_rate ?? 0.95,
-      pitch: this.storageData.ui_prefs.audio_pitch ?? 1.05,
-      preferredVoiceName: this.storageData.ui_prefs.preferred_voice_name || '',
+      volume: this.storageData.ui_prefs.audio_volume ?? audioDefaults.volume,
+      rate: this.storageData.ui_prefs.audio_rate ?? audioDefaults.rate,
+      pitch: this.storageData.ui_prefs.audio_pitch ?? audioDefaults.pitch,
+      preferredVoiceName: this.storageData.ui_prefs.preferred_voice_name ?? audioDefaults.preferred_voice_name ?? '',
     });
 
     // Apply initial streak accent color
@@ -100,9 +107,14 @@ class AppController {
    */
   async loadDataFiles() {
     try {
+      if (CONFIG_LOAD_STATUS.failed) {
+        throw CONFIG_LOAD_STATUS.error || new Error('Configuration file could not be loaded.');
+      }
+      const vocabPath = pathsConfig.vocab_jsonl;
+      const questionsPath = pathsConfig.question_templates_jsonl;
       const [vocabRes, questionsRes] = await Promise.all([
-        fetch('data/vocab.jsonl'),
-        fetch('data/question_templates.jsonl'),
+        fetch(vocabPath),
+        fetch(questionsPath),
       ]);
 
       if (!vocabRes.ok || !questionsRes.ok) {
@@ -391,7 +403,8 @@ class AppController {
 
       // Render summary
       const metrics = this.activeSession.getSummaryMetrics();
-      if (metrics.canUnlockNext && metrics.nextGroup && metrics.nextGroup <= 32) {
+      const totalGroups = generationConfig.total_groups;
+      if (metrics.canUnlockNext && metrics.nextGroup && metrics.nextGroup <= totalGroups) {
         const nextG = metrics.nextGroup;
         if (!this.storageData.progression.unlocked_groups.includes(nextG)) {
           this.storageData.progression.unlocked_groups.push(nextG);
@@ -417,7 +430,7 @@ class AppController {
           this.renderCurrentView();
         },
         onUnlockNextGroup: () => {
-          if (metrics.nextGroup && metrics.nextGroup <= 32) {
+          if (metrics.nextGroup && metrics.nextGroup <= totalGroups) {
             this.currentGroup = metrics.nextGroup;
             this.storageData.progression.current_group = this.currentGroup;
             saveProgressData(this.storageData);
@@ -1227,7 +1240,9 @@ class AppController {
 
     window.addEventListener('mousemove', (e) => {
       if (!isDragging) return;
-      const newWidth = Math.min(Math.max(e.clientX, 260), 460);
+      const minW = uiConfig.sidebar_min_width;
+      const maxW = uiConfig.sidebar_max_width;
+      const newWidth = Math.min(Math.max(e.clientX, minW), maxW);
       sidebar.style.width = `${newWidth}px`;
       this.storageData.ui_prefs.sidebar_width = newWidth;
     });
@@ -1245,7 +1260,7 @@ class AppController {
 
   applySidebarWidth() {
     const sidebar = document.getElementById('sidebar');
-    const width = this.storageData.ui_prefs.sidebar_width || 320;
+    const width = this.storageData.ui_prefs.sidebar_width || uiConfig.sidebar_default_width;
     if (sidebar) {
       sidebar.style.width = `${width}px`;
     }
@@ -1292,10 +1307,10 @@ class AppController {
     const voiceSelect = document.getElementById('audio-voice-select');
     const modalAutoAudioToggle = document.getElementById('modal-auto-audio-toggle');
 
-    const currentVolume = this.storageData.ui_prefs.audio_volume ?? 1.0;
-    const currentRate = this.storageData.ui_prefs.audio_rate ?? 0.95;
-    const currentPitch = this.storageData.ui_prefs.audio_pitch ?? 1.05;
-    const currentVoice = this.storageData.ui_prefs.preferred_voice_name || '';
+    const currentVolume = this.storageData.ui_prefs.audio_volume ?? audioDefaults.volume;
+    const currentRate = this.storageData.ui_prefs.audio_rate ?? audioDefaults.rate;
+    const currentPitch = this.storageData.ui_prefs.audio_pitch ?? audioDefaults.pitch;
+    const currentVoice = this.storageData.ui_prefs.preferred_voice_name ?? audioDefaults.preferred_voice_name ?? '';
     const currentAuto = this.storageData.ui_prefs.auto_audio !== false;
 
     if (volumeSlider && volumeVal) {
@@ -1346,11 +1361,12 @@ class AppController {
     if (!modal) return;
 
     if (!this.storageData.ui_prefs.question_modes) {
+      const defaultModes = sessionConfig.question_modes_default || {};
       this.storageData.ui_prefs.question_modes = {
-        flash_recall: true,
-        reverse_flash_recall: true,
-        text_completion: true,
-        speed_match: true,
+        flash_recall: defaultModes.flash_recall !== false,
+        reverse_flash_recall: defaultModes.reverse_flash_recall !== false,
+        text_completion: defaultModes.text_completion !== false,
+        speed_match: defaultModes.speed_match !== false,
       };
     }
 

@@ -4,8 +4,13 @@
  * System: LearnGRE Zero-Friction Desktop-Web App
  */
 
+import { APP_CONFIG } from './config.js';
 import { countDueWords, getQuestionModesSummary } from './storage.js';
 import { SRS_CONFIG } from './srs.js';
+
+const uiConfig = APP_CONFIG.ui || {};
+const generationConfig = APP_CONFIG.generation || {};
+const audioDefaults = uiConfig.audio_defaults || {};
 
 /**
  * Escapes HTML special characters to safely interpolate dataset text into templates.
@@ -98,10 +103,10 @@ let activeSpeechUtterance = null;
 let speechQueueTimeoutId = null;
 
 let activeSpeechConfig = {
-  volume: 1.0,
-  rate: 0.95,
-  pitch: 1.05,
-  preferredVoiceName: '',
+  volume: audioDefaults.volume,
+  rate: audioDefaults.rate,
+  pitch: audioDefaults.pitch,
+  preferredVoiceName: audioDefaults.preferred_voice_name ?? '',
 };
 
 /**
@@ -258,19 +263,19 @@ export function playPronunciation(word, customOverrides = null) {
       utterance.volume =
         typeof effectiveConfig.volume === 'number'
           ? Math.max(0, Math.min(1.0, effectiveConfig.volume))
-          : 1.0;
+          : audioDefaults.volume;
 
       // Clear articulation rate
       utterance.rate =
         typeof effectiveConfig.rate === 'number'
           ? Math.max(0.5, Math.min(2.0, effectiveConfig.rate))
-          : 0.95;
+          : audioDefaults.rate;
 
       // Formant pitch optimization for acoustic clarity
       utterance.pitch =
         typeof effectiveConfig.pitch === 'number'
           ? Math.max(0.5, Math.min(2.0, effectiveConfig.pitch))
-          : 1.05;
+          : audioDefaults.pitch;
 
       const voice =
         (effectiveConfig.preferredVoiceName
@@ -321,7 +326,7 @@ export function renderTopBar(data, isBackupDue) {
   streakCount.textContent = streak;
   applyStreakAccent(streak);
 
-  if (streak >= 5) {
+  if (streak >= uiConfig.streak_highlight_threshold) {
     streakChip.classList.add('streak-active');
   } else {
     streakChip.classList.remove('streak-active');
@@ -430,9 +435,11 @@ export function renderSidebarGroups({
   const container = document.getElementById('groups-list-container');
   if (!container) return;
 
-  const totalGroups = 32;
+  const totalGroups = generationConfig.total_groups;
+  const wordsPerGroup = generationConfig.words_per_group;
+  const masteryThreshold = generationConfig.mastery_threshold_percent;
   const isCramMode = storageData.ui_prefs.study_mode === 'cram';
-  const unlocked = new Set(storageData.progression.unlocked_groups || [1]);
+  const unlocked = new Set(storageData.progression.unlocked_groups || [generationConfig.default_group]);
 
   let html = '';
 
@@ -460,7 +467,7 @@ export function renderSidebarGroups({
         masteredCount++;
       }
     }
-    const totalCount = groupWords.length || 30;
+    const totalCount = groupWords.length || wordsPerGroup;
     const masteryPercent = totalCount > 0 ? Math.round((masteredCount / totalCount) * 100) : 0;
 
     html += `
@@ -475,7 +482,7 @@ export function renderSidebarGroups({
         </div>
         <div class="group-progress-track">
           <div class="group-progress-fill" style="width: ${masteryPercent}%; background-color: ${
-      masteryPercent >= 85 ? 'var(--accent-hover)' : 'var(--accent-color)'
+      masteryPercent >= masteryThreshold ? 'var(--accent-hover)' : 'var(--accent-color)'
     };"></div>
         </div>
         <div class="group-item-meta">
@@ -682,7 +689,10 @@ export function renderOverviewDashboard({
   const stage = document.getElementById('main-stage');
   if (!stage) return;
 
-  const totalWords = vocabList.length || 960;
+  const totalGroups = generationConfig.total_groups;
+  const wordsPerGroup = generationConfig.words_per_group;
+  const masteryThreshold = generationConfig.mastery_threshold_percent;
+  const totalWords = vocabList.length || (totalGroups * wordsPerGroup);
   let level0Count = 0;
   let level1Count = 0;
   let level2Count = 0;
@@ -724,7 +734,7 @@ export function renderOverviewDashboard({
   const daysUntilSaturday = 6 - endDayOfWeek;
   const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + daysUntilSaturday);
 
-  const totalWeeks = 52;
+  const totalWeeks = uiConfig.heatmap_total_weeks;
   const startDate = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() - (totalWeeks * 7 - 1));
 
   const activityMap = storageData.activity || {};
@@ -832,18 +842,18 @@ export function renderOverviewDashboard({
   // Build 32 Groups Matrix HTML
   // --------------------------------------------------------------------------
   let groupsMatrixHtml = '';
-  for (let g = 1; g <= 32; g++) {
+  for (let g = 1; g <= totalGroups; g++) {
     const groupWords = vocabList.filter((w) => w.group === g);
     let gMastered = 0;
     for (const w of groupWords) {
       const rec = storageData.words[w.id];
       if (rec && rec.level >= 3) gMastered++;
     }
-    const gTotal = groupWords.length || 30;
+    const gTotal = groupWords.length || wordsPerGroup;
     const gPct = gTotal > 0 ? Math.round((gMastered / gTotal) * 100) : 0;
     const isLocked = !isCramMode && !unlockedGroups.has(g);
     const isCurrent = g === currentGroup;
-    const isMastered = gPct >= 85;
+    const isMastered = gPct >= masteryThreshold;
 
     groupsMatrixHtml += `
       <div class="matrix-group-btn ${isCurrent ? 'is-current' : ''} ${isLocked ? 'is-locked' : ''} ${isMastered ? 'is-mastered' : ''}" data-group="${g}" title="Group ${g}: ${gMastered}/${gTotal} từ thành thạo (${gPct}%)">
@@ -1281,6 +1291,8 @@ export function renderGroupDashboard({
     else unseenCount++;
   }
 
+  const groupWordCount = groupWords.length || generationConfig.words_per_group;
+  const dailyGoal = uiConfig.daily_sessions_goal;
   const masteryPercent = groupWords.length > 0 ? Math.round((masteredCount / groupWords.length) * 100) : 0;
   const reviewInfo = getNextReviewInfo(storageData, group, vocabList);
   const totalDueCount = countDueWords(storageData);
@@ -1323,11 +1335,11 @@ export function renderGroupDashboard({
           <div class="dashboard-metrics-row">
             <div class="metric-pill">
               <span class="metric-label">Quy mô:</span>
-              <span class="metric-value">30 từ</span>
+              <span class="metric-value">${groupWordCount} từ</span>
             </div>
             <div class="metric-pill">
               <span class="metric-label">Thành thạo (L3-L4):</span>
-              <span class="metric-value text-accent">${masteryPercent}% (${masteredCount}/30)</span>
+              <span class="metric-value text-accent">${masteryPercent}% (${masteredCount}/${groupWordCount})</span>
             </div>
             <div class="metric-pill">
               <span class="metric-label">Đang học:</span>
@@ -1393,31 +1405,26 @@ export function renderGroupDashboard({
               ${ICONS.checkCircle}
               <span>Phiên học hôm nay</span>
             </div>
-            <span class="widget-badge ${todaySessionsCount >= 3 ? 'badge-success' : todaySessionsCount > 0 ? 'badge-active' : 'badge-idle'}">
-              ${todaySessionsCount >= 3 ? 'Đạt mục tiêu' : todaySessionsCount > 0 ? 'Đang học tốt' : 'Mục tiêu: 2-3'}
+            <span class="widget-badge ${todaySessionsCount >= dailyGoal ? 'badge-success' : todaySessionsCount > 0 ? 'badge-active' : 'badge-idle'}">
+              ${todaySessionsCount >= dailyGoal ? 'Đạt mục tiêu' : todaySessionsCount > 0 ? 'Đang học tốt' : `Mục tiêu: ${Math.max(1, dailyGoal - 1)}-${dailyGoal}`}
             </span>
           </div>
           <div class="widget-body">
             <div class="widget-metric-val font-mono">
               <span class="widget-number">${todaySessionsCount}</span>
-              <span class="widget-unit">/ 3 phiên</span>
+              <span class="widget-unit">/ ${dailyGoal} phiên</span>
             </div>
           </div>
           <div class="widget-session-tracker">
-            <div class="session-step-dot ${todaySessionsCount >= 1 ? 'completed' : 'pending'}" title="Phiên 1">
-              <span class="step-num">1</span>
-            </div>
-            <div class="session-step-line ${todaySessionsCount >= 2 ? 'completed' : ''}"></div>
-            <div class="session-step-dot ${todaySessionsCount >= 2 ? 'completed' : 'pending'}" title="Phiên 2">
-              <span class="step-num">2</span>
-            </div>
-            <div class="session-step-line ${todaySessionsCount >= 3 ? 'completed' : ''}"></div>
-            <div class="session-step-dot ${todaySessionsCount >= 3 ? 'completed' : 'pending'}" title="Phiên 3">
-              <span class="step-num">3</span>
-            </div>
+            ${Array.from({ length: dailyGoal }, (_, idx) => {
+              const stepNum = idx + 1;
+              const stepHtml = `<div class="session-step-dot ${todaySessionsCount >= stepNum ? 'completed' : 'pending'}" title="Phiên ${stepNum}"><span class="step-num">${stepNum}</span></div>`;
+              const lineHtml = stepNum < dailyGoal ? `<div class="session-step-line ${todaySessionsCount >= stepNum + 1 ? 'completed' : ''}"></div>` : '';
+              return stepHtml + lineHtml;
+            }).join('')}
           </div>
           <div class="widget-info-row">
-            <span>${todaySessionsCount >= 3 ? 'Xuất sắc! Bạn đã hoàn thành chỉ tiêu ôn luyện hôm nay.' : todaySessionsCount > 0 ? `Đã hoàn thành ${todaySessionsCount}/3 phiên. Hãy tiếp tục phát huy!` : 'Chưa có phiên nào hôm nay. Hãy bắt đầu ngay để duy trì chuỗi học!'}</span>
+            <span>${todaySessionsCount >= dailyGoal ? 'Xuất sắc! Bạn đã hoàn thành chỉ tiêu ôn luyện hôm nay.' : todaySessionsCount > 0 ? `Đã hoàn thành ${todaySessionsCount}/${dailyGoal} phiên. Hãy tiếp tục phát huy!` : 'Chưa có phiên nào hôm nay. Hãy bắt đầu ngay để duy trì chuỗi học!'}</span>
           </div>
         </div>
       </div>
@@ -1682,7 +1689,7 @@ export function renderSessionProgressHeader({ current, total, isRedemption, stre
   applyStreakAccent(streak);
 
   const isDark = theme === 'dark';
-  const MAX_SEGMENTS_THRESHOLD = 30;
+  const MAX_SEGMENTS_THRESHOLD = uiConfig.max_progress_segments_threshold;
   const isContinuous = total > MAX_SEGMENTS_THRESHOLD;
 
   let trackHtml = '';
@@ -1884,16 +1891,16 @@ export function renderSpeedMatchQuestion({
         elR.classList.remove('correct-flash');
         elL.classList.add('matched');
         elR.classList.add('matched');
-      }, 300);
+      }, uiConfig.speed_match_correct_flash_ms);
 
       if (matchedCount >= question.pairs.length) {
         // Complete Speed Match: Auto-advance after animation finishes
         setTimeout(() => {
           onComplete();
-        }, 550);
+        }, uiConfig.speed_match_complete_delay_ms);
       }
     } else {
-      // Incorrect Match: Flash red 200ms
+      // Incorrect Match: Flash red
       const elL = selectedLeft;
       const elR = selectedRight;
       elL.classList.add('error-shake');
@@ -1904,7 +1911,7 @@ export function renderSpeedMatchQuestion({
       setTimeout(() => {
         elL.classList.remove('error-shake', 'selected');
         elR.classList.remove('error-shake', 'selected');
-      }, 200);
+      }, uiConfig.speed_match_error_shake_ms);
 
       selectedLeft = null;
       selectedRight = null;
@@ -2623,7 +2630,7 @@ export function renderSessionSummary({ metrics, todaySessions = 0, onRestartSess
 
       <div class="summary-stats-grid">
         <div class="stat-card">
-          <div class="stat-value" style="color: ${metrics.accuracy >= 80 ? 'var(--success-border)' : 'var(--text-title)'};">
+          <div class="stat-value" style="color: ${metrics.accuracy >= uiConfig.summary_high_accuracy_threshold ? 'var(--success-border)' : 'var(--text-title)'};">
             ${metrics.accuracy}%
           </div>
           <div class="stat-label">Độ chính xác</div>
@@ -2653,7 +2660,7 @@ export function renderSessionSummary({ metrics, todaySessions = 0, onRestartSess
             Đã mở khóa Group ${metrics.nextGroup}!
           </div>
           <div style="font-size: 13px; color: var(--success-text);">
-            Bạn đã nạp toàn bộ 30 từ vựng trong Group này và sẵn sàng cho Group tiếp theo.
+            Bạn đã nạp toàn bộ ${generationConfig.words_per_group} từ vựng trong Group này và sẵn sàng cho Group tiếp theo.
           </div>
           <button id="btn-unlock-next-group" class="btn-primary" style="margin-top: 12px; background-color: var(--success-border);">
             Chuyển sang Group ${metrics.nextGroup} ngay
@@ -2664,10 +2671,10 @@ export function renderSessionSummary({ metrics, todaySessions = 0, onRestartSess
           ? `
         <div style="background-color: var(--success-bg); border: 1px solid var(--success-border); border-radius: var(--radius-md); padding: 16px; text-align: center; margin-bottom: 24px;">
           <div style="font-weight: 700; color: var(--success-text); font-size: 16px; margin-bottom: 4px;">
-            Chúc mừng! Bạn đã hoàn thành toàn bộ 32 Groups!
+            Chúc mừng! Bạn đã hoàn thành toàn bộ ${generationConfig.total_groups} Groups!
           </div>
           <div style="font-size: 13px; color: var(--success-text);">
-            Bạn đã thành thạo toàn bộ 960 từ vựng GRE cốt lõi. Hãy tiếp tục duy trì chu kỳ ôn tập hàng ngày!
+            Bạn đã thành thạo toàn bộ ${generationConfig.total_groups * generationConfig.words_per_group} từ vựng GRE cốt lõi. Hãy tiếp tục duy trì chu kỳ ôn tập hàng ngày!
           </div>
         </div>
       `
@@ -2717,7 +2724,7 @@ export function showToast(message, type = 'info') {
     setTimeout(() => {
       toast.remove();
     }, 300);
-  }, 3200);
+  }, uiConfig.toast_duration_ms);
 }
 
 /**
@@ -2745,7 +2752,7 @@ export function renderNewWordPreviewScreen({
 
   if (progressHeader) {
     progressHeader.style.display = 'flex';
-    const MAX_SEGMENTS_THRESHOLD = 30;
+    const MAX_SEGMENTS_THRESHOLD = uiConfig.max_progress_segments_threshold;
     let trackHtml = '';
 
     if (totalWords > MAX_SEGMENTS_THRESHOLD) {
