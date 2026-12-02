@@ -2040,6 +2040,9 @@ export function renderFlashRecallQuestion({
   autoAudio = true,
 }) {
   const stage = document.getElementById('main-stage');
+  const hasMixedPos = new Set(
+    (question.options || []).map((opt) => opt.pos).filter(Boolean)
+  ).size > 1;
 
   stage.innerHTML = `
     <div class="question-viewport animate-fade-in">
@@ -2057,7 +2060,7 @@ export function renderFlashRecallQuestion({
         </div>
 
         <div class="flash-prompt-container">
-          <div class="flash-pos-pill">${escapeHtml(question.pos)}</div>
+          ${!hasMixedPos && question.pos ? `<div class="flash-pos-pill">${escapeHtml(question.pos)}</div>` : ''}
           <div class="flash-target-word">
             <span>${escapeHtml(question.promptWord)}</span>
           </div>
@@ -2153,6 +2156,9 @@ export function renderReverseFlashRecallQuestion({
   onToggleFlag,
 }) {
   const stage = document.getElementById('main-stage');
+  const hasMixedPos = new Set(
+    (question.options || []).map((opt) => opt.pos).filter(Boolean)
+  ).size > 1;
 
   stage.innerHTML = `
     <div class="question-viewport animate-fade-in">
@@ -2170,7 +2176,7 @@ export function renderReverseFlashRecallQuestion({
         </div>
 
         <div class="flash-prompt-container reverse-flash-prompt-container">
-          <div class="flash-pos-pill">${escapeHtml(question.pos)}</div>
+          ${!hasMixedPos && question.pos ? `<div class="flash-pos-pill">${escapeHtml(question.pos)}</div>` : ''}
           <div class="reverse-flash-meaning">${escapeHtml(question.promptMeaning)}</div>
           ${question.promptEnDef ? `<div class="reverse-flash-en-def">${escapeHtml(question.promptEnDef)}</div>` : ''}
         </div>

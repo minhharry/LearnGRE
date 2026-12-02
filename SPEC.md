@@ -255,26 +255,20 @@ Thuật toán phân bổ câu hỏi linh hoạt dựa trên danh sách từ cầ
 
 ### 5.3. Chiến lược Distractor cho Text Completion & Flash Recall
 
-Hệ thống tách biệt rõ việc gán distractor **tĩnh ngoại tuyến** cho Text Completion và chọn distractor **động theo SRS phía client** cho Flash Recall / Reverse Flash Recall:
+Hệ thống giữ dữ liệu distractor tiền sinh trong `question_templates.jsonl` làm lớp dự phòng (fallback), đồng thời phía client (`js/distractor.js` & `js/session.js`) chọn distractor **động theo SRS** cho cả Text Completion, Flash Recall và Reverse Flash Recall:
 
-* **Phần A – Chọn Distractor tĩnh cho Text Completion (`scripts/generate_data.py`):**
-  * **Phân tách Trách nhiệm:** Local LLM chỉ sáng tác ngữ cảnh học thuật, `domain`, `logic_blueprint`, `clue` và `rationale` (dịch nghĩa tiếng Việt); Python Engine đảm nhiệm chọn 3 distractors và kiểm định toàn vẹn.
-  * **Nguồn Distractor & Thứ tự Ưu tiên:**
-    * Toàn bộ ứng viên thuộc kho `wordbank.csv` hoặc danh mục `academic_fallback_words` (55 từ trong `scripts/config.json`: 15 noun, 15 verb, 15 adj, 10 adv), **tuyệt đối không lấy từ thuộc Group tương lai (`Group > N`)**.
-    * **Ưu tiên Từ Đối nghĩa (Antonym Preference):** Cố gắng chọn trước 1 từ trong mảng `antonyms` của từ mục tiêu (nếu cùng từ loại và hợp lệ trong Priority 1 hoặc 2).
-    * **Ưu tiên 1 (Intra-Group):** Cùng từ loại, thuộc Group hiện tại (`Group === N`).
-    * **Ưu tiên 2 (Prior Groups):** Cùng từ loại, thuộc các Group trước (`Group < N`).
-    * **Ưu tiên 3 (Academic Core Fallback):** Bổ sung từ `academic_fallback_words` cùng từ loại (tránh từ thuộc Group tương lai); nếu vẫn thiếu `< 3`, fallback sang các từ loại khác trong `academic_fallback_words`.
+* **Phần A – Distractor dự phòng tĩnh ngoại tuyến (`scripts/generate_data.py`):**
+  * **Phân tách Trách nhiệm:** Local LLM chỉ sáng tác ngữ cảnh học thuật, `domain`, `logic_blueprint`, `clue` và `rationale` (dịch nghĩa tiếng Việt); Python Engine đảm nhiệm kiểm định và gán bộ `distractors` cùng từ loại làm phương án dự phòng trong `question_templates.jsonl`.
+  * **Nguồn & Thứ tự ưu tiên ngoại tuyến:** Antonym preference -> Cùng Group (`Group === N`) -> Các Group trước (`Group < N`) -> `academic_fallback_words`.
 
-* **Phần B – Chọn Distractor động theo SRS cho Flash Recall & Reverse Flash (`js/distractor.js`):**
-  * Áp dụng khi sinh câu `FLASH`, `REVERSE_FLASH` (hoặc fallback nếu template TC thiếu distractor, khi đó tắt cross-POS).
-  * Chặn hoàn toàn từ thuộc Group tương lai (`Group > targetGroup`), ưu tiên cùng từ loại (`pos`) theo bậc SRS trong `localStorage`:
-    1. **Ưu tiên 1:** `level === 1`, `level === 2`, hoặc `flagged_error === true`.
-    2. **Ưu tiên 2:** `level === 3`.
-    3. **Ưu tiên 3:** `level === 4`.
-    4. **Ưu tiên 4:** `ACADEMIC_FALLBACK_RECORDS[targetPos]` (55 từ).
-    5. **Ưu tiên 5 (Dự phòng):** `level === 0` (chưa học).
-  * Nếu Pass 1 (trùng 0 từ khóa định nghĩa) chưa đủ 3 distractor, Pass 2 nới lỏng cho phép trùng tối đa 1 từ khóa; nếu vẫn thiếu và `allowCrossPosFallback = true` (mặc định của Flash/Reverse Flash), Pass 3 lấy bổ sung khác từ loại.
+* **Phần B – Chọn Distractor động phía client (`js/distractor.js` & `js/session.js`):**
+  * **Text Completion (`TC`):** Chọn động cùng từ loại (`requireSamePos = true`, `allowCrossPosFallback = false`) để đảm bảo đúng ngữ pháp chỗ trống `[BLANK]`, bỏ giới hạn Group (`allow_future_groups = true`), ưu tiên kho từ đã gặp (`level > 0`), và chỉ fallback sang `tpl.distractors` nếu không đủ 3 từ.
+  * **Flash Recall & Reverse Flash (`FLASH`, `REVERSE_FLASH`):** Bỏ giới hạn Group (`allow_future_groups = true`) và bỏ bắt buộc cùng từ loại (`allow_cross_pos_primary = true`), gộp ứng viên đa từ loại trên toàn bộ kho từ. Khi các phương án trong câu có nhiều từ loại khác nhau, `js/ui.js` ẩn nhãn từ loại (`flash-pos-pill`) ở phần đề bài trước khi trả lời để tránh đoán mò theo ngữ pháp.
+  * **Chống thiên kiến quen/lạ (Familiarity-Matching) & Ngẫu nhiên có trọng số:**
+    1. **Với từ mục tiêu mới (`level === 0`):** Ưu tiên ghép tối đa `new_word_familiarity_target_slots` (mặc định `2`) từ đồng mức mới/ít gặp (từ `level === 0` cùng phiên học hoặc `level === 1`) để tránh lộ đáp án kiểu "3 quen 1 lạ", phần còn lại lấy từ các từ đã gặp (`level >= 2`).
+    2. **Với từ mục tiêu đã gặp (`level > 0`):** Lấy mẫu ngẫu nhiên có trọng số (`level_weights` theo bậc SRS, kết hợp `flagged_error_weight_boost`) trên toàn bộ pool `level > 0` ở mọi group, kèm hệ số phạt lặp lại trong phiên (`session_repeat_penalty`) để tránh một nhóm từ lặp đi lặp lại cùng nhau.
+    3. **Thứ tự Fallback khi kho `level > 0` thiếu:** `academic_fallback_words` -> từ `level === 0` ngoài phiên trong `vocab.jsonl`.
+  * Nếu Pass 1 (trùng 0 từ khóa định nghĩa) chưa đủ 3 distractor, Pass 2 nới lỏng cho phép trùng tối đa `max_relaxed_keyword_overlap` (`1`) từ khóa trước khi fallback sang bước tiếp theo.
 
 * **Các bộ lọc loại trừ dùng chung (Python Engine & Client JS):**
   1. **Đồ thị Đồng nghĩa 1-hop Hai chiều (1-hop Bidirectional Synonym Graph):** Xây dựng láng giềng trực tiếp 1-hop từ mảng `synonyms` trong `vocab.jsonl` (tránh lan truyền bắc cầu qua từ đa nghĩa); loại trừ các từ có liên kết đồng nghĩa trực tiếp với từ mục tiêu và đảm bảo các distractor được chọn không là đồng nghĩa của nhau.

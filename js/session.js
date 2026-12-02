@@ -93,6 +93,8 @@ export class SessionManager {
 
     // Words with Level 0 that need introduction before session drills
     this.newWords = [];
+    this.sessionNewWordIds = new Set();
+    this.distractorUsageCounts = new Map();
 
     this.buildSessionQueue();
   }
@@ -102,6 +104,8 @@ export class SessionManager {
    */
   buildSessionQueue() {
     this.queue = [];
+    this.sessionNewWordIds = new Set();
+    this.distractorUsageCounts = new Map();
     const groupWords = this.vocabByGroup.get(this.group) || [];
 
     const speedMatchPairs = sessionConfig.speed_match_pair_count;
@@ -245,6 +249,7 @@ export class SessionManager {
         this.newWords.push(w);
       }
     }
+    this.sessionNewWordIds = seenNewWordIds;
 
     // Mode: Speed Match Only
     if (this.mode === 'speed_match_only') {
@@ -315,10 +320,33 @@ export class SessionManager {
   }
 
   /**
+   * Selects dynamic distractors for a target word and records usage for anti-repeat cooldown.
+   */
+  selectDynamicDistractors(targetWord, { requireSamePos = false, allowCrossPosFallback = true } = {}) {
+    const distractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData, {
+      requireSamePos,
+      allowFutureGroups: distractorConfig.allow_future_groups ?? true,
+      allowCrossPosFallback,
+      sessionNewWordIds: this.sessionNewWordIds,
+      distractorUsageCounts: this.distractorUsageCounts,
+    });
+    for (const item of distractors) {
+      const key = item && item.word ? item.word.toLowerCase().trim() : '';
+      if (key) {
+        this.distractorUsageCounts.set(key, (this.distractorUsageCounts.get(key) || 0) + 1);
+      }
+    }
+    return distractors;
+  }
+
+  /**
    * Creates a Flash Recall question for a target word.
    */
   createFlashRecallQuestion(targetWord) {
-    const distractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData);
+    const distractors = this.selectDynamicDistractors(targetWord, {
+      requireSamePos: false,
+      allowCrossPosFallback: true,
+    });
     const options = [
       {
         id: targetWord.id,
@@ -363,7 +391,10 @@ export class SessionManager {
    * Displays the definition/meaning in the prompt, with 4 random words as options.
    */
   createReverseFlashRecallQuestion(targetWord) {
-    const distractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData);
+    const distractors = this.selectDynamicDistractors(targetWord, {
+      requireSamePos: false,
+      allowCrossPosFallback: true,
+    });
     const options = [
       {
         id: targetWord.id,
@@ -421,19 +452,20 @@ export class SessionManager {
     // Pick a random template variant
     const tpl = templates[Math.floor(Math.random() * templates.length)];
 
-    // Prefer pre-validated distractors from question_templates.jsonl (strictly POS-invariant & synonym-disjoint).
-    // Fall back to dynamic distractor engine (with cross-POS disabled) only if template distractors are invalid.
+    // Dynamically select same-POS distractors across all encountered groups (with familiarity-matching & anti-repeat).
+    // Fall back to pre-validated template distractors only if dynamic selection yields fewer than distractorCount.
     const distractorCount = distractorConfig.distractor_count;
-    const validTplDistractors = Array.isArray(tpl.distractors)
-      ? tpl.distractors.filter((d) => d && d.toLowerCase().trim() !== tpl.correct_answer.toLowerCase().trim())
-      : [];
+    const dynamicDistractors = this.selectDynamicDistractors(targetWord, {
+      requireSamePos: true,
+      allowCrossPosFallback: false,
+    });
 
-    let distractorWords = validTplDistractors.slice(0, distractorCount);
+    let distractorWords = dynamicDistractors.map((d) => d.word).slice(0, distractorCount);
     if (distractorWords.length < distractorCount) {
-      const dynamicDistractors = selectFlashDistractors(targetWord, this.allVocab, this.storageData, {
-        allowCrossPosFallback: false,
-      });
-      distractorWords = dynamicDistractors.map((d) => d.word);
+      const validTplDistractors = Array.isArray(tpl.distractors)
+        ? tpl.distractors.filter((d) => d && d.toLowerCase().trim() !== tpl.correct_answer.toLowerCase().trim())
+        : [];
+      distractorWords = validTplDistractors.slice(0, distractorCount);
     }
 
     // Build the 4 options: 1 correct + 3 distractors

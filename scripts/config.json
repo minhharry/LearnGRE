@@ -81,6 +81,18 @@
     "definition_min_keyword_length": 3,
     "max_relaxed_keyword_overlap": 1,
     "allow_cross_pos_fallback": true,
+    "allow_future_groups": true,
+    "allow_cross_pos_primary": true,
+    "session_repeat_penalty": 2.5,
+    "flagged_error_weight_boost": 1.25,
+    "level_weights": {
+      "0": 1.2,
+      "1": 1.6,
+      "2": 1.4,
+      "3": 1.15,
+      "4": 1.0
+    },
+    "new_word_familiarity_target_slots": 2,
     "academic_fallback_words": {
       "noun": [
         "paradox",

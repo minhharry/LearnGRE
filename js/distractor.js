@@ -15,11 +15,23 @@ const CONFIG_STOPWORDS = new Set(
   )
 );
 
-const MIN_KEYWORD_LENGTH = distractorConfig.definition_min_keyword_length;
-const DISTRACTOR_COUNT = distractorConfig.distractor_count;
-const MAX_RELAXED_OVERLAP = distractorConfig.max_relaxed_keyword_overlap;
-const DEFAULT_CROSS_POS_FALLBACK = distractorConfig.allow_cross_pos_fallback;
-const DEFAULT_GROUP = generationConfig.default_group;
+const MIN_KEYWORD_LENGTH = distractorConfig.definition_min_keyword_length ?? 3;
+const DISTRACTOR_COUNT = distractorConfig.distractor_count ?? 3;
+const MAX_RELAXED_OVERLAP = distractorConfig.max_relaxed_keyword_overlap ?? 1;
+const DEFAULT_CROSS_POS_FALLBACK = distractorConfig.allow_cross_pos_fallback ?? true;
+const DEFAULT_ALLOW_FUTURE_GROUPS = distractorConfig.allow_future_groups ?? true;
+const DEFAULT_ALLOW_CROSS_POS_PRIMARY = distractorConfig.allow_cross_pos_primary ?? true;
+const SESSION_REPEAT_PENALTY = distractorConfig.session_repeat_penalty ?? 2.5;
+const FLAGGED_ERROR_WEIGHT_BOOST = distractorConfig.flagged_error_weight_boost ?? 1.25;
+const LEVEL_WEIGHTS = distractorConfig.level_weights || {
+  '0': 1.2,
+  '1': 1.6,
+  '2': 1.4,
+  '3': 1.15,
+  '4': 1.0,
+};
+const NEW_WORD_FAMILIARITY_SLOTS = distractorConfig.new_word_familiarity_target_slots ?? 2;
+const DEFAULT_GROUP = generationConfig.default_group ?? 1;
 
 /**
  * Normalizes text and extracts significant keywords.
@@ -179,6 +191,7 @@ function getOrBuildVocabIndex(allVocabList) {
 
   // Also pre-index academic fallback entries so Pass 1/2/3 reuse the same fast path
   const fallbackByPos = new Map();
+  const allFallbacks = [];
   for (const [posKey, records] of Object.entries(ACADEMIC_FALLBACK_RECORDS)) {
     const indexedFallbacks = records.map((rec) => {
       const lowerWord = rec.word.toLowerCase().trim();
@@ -186,7 +199,7 @@ function getOrBuildVocabIndex(allVocabList) {
         ...(rec.definitions || []),
         rec.vi_gloss || '',
       ]);
-      return {
+      const entry = {
         item: rec,
         id: rec.id,
         group: 0,
@@ -196,6 +209,8 @@ function getOrBuildVocabIndex(allVocabList) {
         formsSet: new Set(),
         defKeywords: Array.from(keywordSet),
       };
+      allFallbacks.push(entry);
+      return entry;
     });
     fallbackByPos.set(posKey, indexedFallbacks);
   }
@@ -206,6 +221,7 @@ function getOrBuildVocabIndex(allVocabList) {
     entriesByPos,
     allEntries,
     fallbackByPos,
+    allFallbacks,
   };
   vocabIndexCache.set(allVocabList, cached);
   return cached;
@@ -221,25 +237,44 @@ export function warmDistractorIndex(allVocabList) {
 }
 
 /**
- * Selects 3 high-quality distractors for Flash Recall & Text Completion for a target word.
- * Prioritizes candidates with low SRS levels (Levels 1, 2, then 3) having the same POS,
- * excluding Level 0 words from primary consideration.
+ * Selects 3 high-quality distractors for Flash Recall, Reverse Flash Recall, and Text Completion.
+ * Supports cross-group selection, optional cross-POS pooling, encountered-word (level > 0)
+ * prioritization, familiarity-matching for level 0 targets, and weighted anti-repeat sampling.
  *
  * @param {Object} targetWord - The target vocabulary item.
  * @param {Array<Object>} allVocabList - Full list of loaded vocabulary items.
  * @param {Object|null} [storageData=null] - User storage data with SRS progress per word.
- * @param {Object} [options={}] - Selection options ({ allowCrossPosFallback?: boolean }).
- * @returns {Array<Object>} Array of 3 distractor word objects.
+ * @param {Object} [options={}] - Selection options.
+ * @param {boolean} [options.requireSamePos] - Restrict primary selection to targetWord.pos (true for TC).
+ * @param {boolean} [options.allowFutureGroups] - Allow candidates from groups > targetWord.group.
+ * @param {boolean} [options.allowCrossPosFallback] - Allow cross-POS emergency fallback if same-POS runs out.
+ * @param {Set<string>|null} [options.sessionNewWordIds] - New (level 0) word IDs introduced in current session.
+ * @param {Map<string, number>|null} [options.distractorUsageCounts] - Lowercase word -> repeat count in session.
+ * @returns {Array<Object>} Array of up to 3 distractor word objects.
  */
 export function selectFlashDistractors(targetWord, allVocabList, storageData = null, options = {}) {
-  const { allowCrossPosFallback = DEFAULT_CROSS_POS_FALLBACK } = options;
+  const {
+    requireSamePos = !DEFAULT_ALLOW_CROSS_POS_PRIMARY,
+    allowFutureGroups = DEFAULT_ALLOW_FUTURE_GROUPS,
+    allowCrossPosFallback = DEFAULT_CROSS_POS_FALLBACK,
+    sessionNewWordIds = null,
+    distractorUsageCounts = null,
+  } = options;
+
   const targetId = targetWord.id;
   const targetWordLower = targetWord.word.toLowerCase().trim();
   const targetPos = targetWord.pos;
   const targetGroup = targetWord.group || DEFAULT_GROUP;
 
   const index = getOrBuildVocabIndex(allVocabList);
-  const { synonymsByWord, reverseSynonymsByWord, entriesByPos, fallbackByPos } = index;
+  const {
+    synonymsByWord,
+    reverseSynonymsByWord,
+    entriesByPos,
+    allEntries,
+    fallbackByPos,
+    allFallbacks,
+  } = index;
 
   // Build target synonym set (1-hop bidirectional across allVocabList)
   const targetSynonyms = new Set(
@@ -266,7 +301,7 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
     if (!cand || cand.id === targetId || !cand.lowerWord) return -1;
     const candWord = cand.lowerWord;
     if (candWord === targetWordLower) return -1;
-    if (cand.group && cand.group > targetGroup) return -1;
+    if (!allowFutureGroups && cand.group && cand.group > targetGroup) return -1;
     if (targetSynonyms.has(candWord) || targetForms.has(candWord)) return -1;
     if (cand.formsSet.has(targetWordLower)) return -1;
 
@@ -286,119 +321,223 @@ export function selectFlashDistractors(targetWord, allVocabList, storageData = n
   };
 
   const wordsMap = storageData && storageData.words ? storageData.words : null;
-
-  // Buckets split into zero-overlap and relaxed-overlap to avoid re-scanning in Pass 2
-  const l12Zero = [];
-  const l3Zero = [];
-  const l4Zero = [];
-  const l0Zero = [];
-  const l12Relaxed = [];
-  const l3Relaxed = [];
-  const l4Relaxed = [];
-  const l0Relaxed = [];
-
-  const samePosEntries = entriesByPos.get(targetPos) || [];
-  for (let i = 0; i < samePosEntries.length; i++) {
-    const cand = samePosEntries[i];
-    if (cand.group > targetGroup) continue;
-    const overlap = computeValidOverlap(cand);
-    if (overlap < 0) continue;
-
-    const rec = wordsMap ? wordsMap[cand.id] : null;
-    const level = rec ? (rec.level ?? 0) : 0;
-    const isFlagged = rec ? Boolean(rec.flagged_error) : false;
-
-    if (overlap === 0) {
-      if (isFlagged || level === 1 || level === 2) l12Zero.push(cand);
-      else if (level === 3) l3Zero.push(cand);
-      else if (level === 4) l4Zero.push(cand);
-      else l0Zero.push(cand);
-    } else {
-      if (isFlagged || level === 1 || level === 2) l12Relaxed.push(cand);
-      else if (level === 3) l3Relaxed.push(cand);
-      else if (level === 4) l4Relaxed.push(cand);
-      else l0Relaxed.push(cand);
+  const maxLevelByWord = new Map();
+  const flaggedWordsSet = new Set();
+  if (wordsMap) {
+    for (let i = 0; i < allEntries.length; i++) {
+      const e = allEntries[i];
+      const rec = wordsMap[e.id];
+      if (!rec) continue;
+      const lvl = rec.level ?? 0;
+      const prev = maxLevelByWord.get(e.lowerWord) ?? 0;
+      if (lvl > prev) maxLevelByWord.set(e.lowerWord, lvl);
+      if (rec.flagged_error) flaggedWordsSet.add(e.lowerWord);
     }
   }
+
+  const targetRec = wordsMap ? wordsMap[targetId] : null;
+  const targetLevel = Math.max(
+    targetRec ? (targetRec.level ?? 0) : 0,
+    maxLevelByWord.get(targetWordLower) ?? 0
+  );
+
+  const getCandidateProgress = (cand) => {
+    const rec = wordsMap ? wordsMap[cand.id] : null;
+    const level = Math.max(
+      rec ? (rec.level ?? 0) : 0,
+      maxLevelByWord.get(cand.lowerWord) ?? 0
+    );
+    const isFlagged = Boolean((rec && rec.flagged_error) || flaggedWordsSet.has(cand.lowerWord));
+    return { level, isFlagged };
+  };
+
+  const getCandidateWeight = (cand, level, isFlagged) => {
+    const baseWeight = Number(LEVEL_WEIGHTS[String(level)] ?? 1.0);
+    const flagMult = isFlagged ? FLAGGED_ERROR_WEIGHT_BOOST : 1.0;
+    const repeatCount = distractorUsageCounts ? (distractorUsageCounts.get(cand.lowerWord) || 0) : 0;
+    const repeatDivisor = 1 + repeatCount * SESSION_REPEAT_PENALTY;
+    return Math.max(0.001, (baseWeight * flagMult) / repeatDivisor);
+  };
 
   const chosen = [];
   const chosenIds = new Set();
   const chosenWords = new Set();
 
-  const addPool = (pool) => {
-    if (!pool || pool.length === 0 || chosen.length >= DISTRACTOR_COUNT) return;
-    const shuffled = shuffleArray(pool);
-    for (let i = 0; i < shuffled.length; i++) {
-      if (chosen.length >= DISTRACTOR_COUNT) break;
-      const cand = shuffled[i];
-      const w = cand.lowerWord;
-      if (chosenIds.has(cand.id) || chosenWords.has(w)) continue;
+  const canAddCandidate = (cand) => {
+    const w = cand.lowerWord;
+    if (chosenIds.has(cand.id) || chosenWords.has(w)) return false;
 
-      const itemSyns = synonymsByWord.get(w);
-      let conflictsWithChosen = false;
-      for (let j = 0; j < chosen.length; j++) {
-        const existing = chosen[j];
-        const exWord = existing.word.toLowerCase().trim();
-        const exSyns = synonymsByWord.get(exWord);
-        if (sharesSynonymRelation(w, itemSyns, exWord, exSyns)) {
-          conflictsWithChosen = true;
+    const itemSyns = synonymsByWord.get(w);
+    for (let j = 0; j < chosen.length; j++) {
+      const existing = chosen[j];
+      const exWord = existing.word.toLowerCase().trim();
+      const exSyns = synonymsByWord.get(exWord);
+      if (sharesSynonymRelation(w, itemSyns, exWord, exSyns)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const addWeightedPool = (weightedItems, maxSlots = DISTRACTOR_COUNT) => {
+    if (!weightedItems || weightedItems.length === 0 || chosen.length >= DISTRACTOR_COUNT) return;
+    const targetLimit = Math.min(DISTRACTOR_COUNT, chosen.length + maxSlots);
+
+    const remaining = [];
+    const weights = [];
+    let totalWeight = 0;
+
+    for (let i = 0; i < weightedItems.length; i++) {
+      const item = weightedItems[i];
+      if (chosenIds.has(item.cand.id) || chosenWords.has(item.cand.lowerWord)) continue;
+      remaining.push(item.cand);
+      weights.push(item.weight);
+      totalWeight += item.weight;
+    }
+
+    while (remaining.length > 0 && chosen.length < targetLimit) {
+      let r = Math.random() * totalWeight;
+      let pickedIdx = remaining.length - 1;
+      for (let i = 0; i < remaining.length; i++) {
+        r -= weights[i];
+        if (r <= 0) {
+          pickedIdx = i;
           break;
         }
       }
-      if (conflictsWithChosen) continue;
 
+      const cand = remaining[pickedIdx];
+      const lastIdx = remaining.length - 1;
+      totalWeight -= weights[pickedIdx];
+      if (pickedIdx !== lastIdx) {
+        remaining[pickedIdx] = remaining[lastIdx];
+        weights[pickedIdx] = weights[lastIdx];
+      }
+      remaining.pop();
+      weights.pop();
+
+      if (!canAddCandidate(cand)) continue;
       chosen.push(cand.item);
       chosenIds.add(cand.id);
-      chosenWords.add(w);
+      chosenWords.add(cand.lowerWord);
     }
   };
 
-  // Partition fallback records for targetPos once
-  const targetFallbacks = fallbackByPos.get(targetPos) || [];
-  const fbZero = [];
-  const fbRelaxed = [];
-  for (let i = 0; i < targetFallbacks.length; i++) {
-    const fb = targetFallbacks[i];
-    const overlap = computeValidOverlap(fb);
-    if (overlap === 0) fbZero.push(fb);
-    else if (overlap > 0) fbRelaxed.push(fb);
-  }
+  // Primary candidate pool: same-POS (TC) or all-POS (Flash / Reverse Flash)
+  const candidateEntries = requireSamePos
+    ? (entriesByPos.get(targetPos) || [])
+    : allEntries;
 
-  // Pass 1: Strict zero-keyword-overlap across priority pools (matches generate_data.py)
-  addPool(l12Zero);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l3Zero);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l4Zero);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(fbZero);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l0Zero);
+  const peerZero = [];
+  const encounteredZero = [];
+  const unseenZero = [];
+  const peerRelaxed = [];
+  const encounteredRelaxed = [];
+  const unseenRelaxed = [];
 
-  // Pass 2: Relax keyword overlap up to configured threshold if pool is still short
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l12Relaxed);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l3Relaxed);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l4Relaxed);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(fbRelaxed);
-  if (chosen.length < DISTRACTOR_COUNT) addPool(l0Relaxed);
+  for (let i = 0; i < candidateEntries.length; i++) {
+    const cand = candidateEntries[i];
+    if (!allowFutureGroups && cand.group > targetGroup) continue;
+    const overlap = computeValidOverlap(cand);
+    if (overlap < 0) continue;
 
-  // Pass 3: Cross-POS fallback only when permitted and same-POS could not fill 3 distractors
-  if (allowCrossPosFallback && chosen.length < DISTRACTOR_COUNT) {
-    for (const [posKey, fbEntries] of fallbackByPos.entries()) {
-      if (posKey === targetPos) continue;
-      const validFb = fbEntries.filter((cand) => computeValidOverlap(cand) >= 0);
-      addPool(validFb);
-      if (chosen.length >= DISTRACTOR_COUNT) break;
-    }
-  }
-  if (allowCrossPosFallback && chosen.length < DISTRACTOR_COUNT) {
-    const otherPosMatches = [];
-    for (const [posKey, posEntries] of entriesByPos.entries()) {
-      if (posKey === targetPos) continue;
-      for (let i = 0; i < posEntries.length; i++) {
-        const cand = posEntries[i];
-        if (cand.group <= targetGroup && computeValidOverlap(cand) >= 0) {
-          otherPosMatches.push(cand);
-        }
+    const { level, isFlagged } = getCandidateProgress(cand);
+    const weight = getCandidateWeight(cand, level, isFlagged);
+    const weighted = { cand, weight };
+
+    if (targetLevel === 0) {
+      const isSessionPeer = Boolean(level === 0 && sessionNewWordIds && sessionNewWordIds.has(cand.id));
+      if (overlap === 0) {
+        if (isSessionPeer || level === 1) peerZero.push(weighted);
+        else if (level >= 2) encounteredZero.push(weighted);
+        else unseenZero.push(weighted);
+      } else {
+        if (isSessionPeer || level === 1) peerRelaxed.push(weighted);
+        else if (level >= 2) encounteredRelaxed.push(weighted);
+        else unseenRelaxed.push(weighted);
+      }
+    } else {
+      if (overlap === 0) {
+        if (level > 0) encounteredZero.push(weighted);
+        else unseenZero.push(weighted);
+      } else {
+        if (level > 0) encounteredRelaxed.push(weighted);
+        else unseenRelaxed.push(weighted);
       }
     }
-    addPool(otherPosMatches);
+  }
+
+  // Partition fallback records (same-POS for TC, or all-POS for Flash/Reverse)
+  const fallbackEntries = requireSamePos
+    ? (fallbackByPos.get(targetPos) || [])
+    : allFallbacks;
+  const fbZero = [];
+  const fbRelaxed = [];
+  for (let i = 0; i < fallbackEntries.length; i++) {
+    const fb = fallbackEntries[i];
+    const overlap = computeValidOverlap(fb);
+    if (overlap < 0) continue;
+    const weighted = { cand: fb, weight: getCandidateWeight(fb, 0, false) };
+    if (overlap === 0) fbZero.push(weighted);
+    else fbRelaxed.push(weighted);
+  }
+
+  if (targetLevel === 0) {
+    // Familiarity-matched selection for unseen/newly previewed targets to prevent "3 familiar + 1 unfamiliar" bias
+    const familiarityTargetSlots = Math.min(DISTRACTOR_COUNT, NEW_WORD_FAMILIARITY_SLOTS);
+    addWeightedPool(peerZero, familiarityTargetSlots);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(encounteredZero);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(peerZero);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(fbZero);
+
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(peerRelaxed, familiarityTargetSlots);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(encounteredRelaxed);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(peerRelaxed);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(fbRelaxed);
+
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(unseenZero);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(unseenRelaxed);
+  } else {
+    // Encountered targets (level > 0): unified weighted draw across all encountered words (level > 0),
+    // then academic fallback words, then remaining level 0 words.
+    addWeightedPool(encounteredZero);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(fbZero);
+
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(encounteredRelaxed);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(fbRelaxed);
+
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(unseenZero);
+    if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(unseenRelaxed);
+  }
+
+  // Emergency cross-POS fallback only when requireSamePos could not fill 3 distractors and cross-POS fallback is allowed
+  if (requireSamePos && allowCrossPosFallback && chosen.length < DISTRACTOR_COUNT) {
+    const crossFallback = [];
+    for (let i = 0; i < allFallbacks.length; i++) {
+      const fb = allFallbacks[i];
+      if (fb.pos === targetPos) continue;
+      if (computeValidOverlap(fb) >= 0) {
+        crossFallback.push({ cand: fb, weight: getCandidateWeight(fb, 0, false) });
+      }
+    }
+    addWeightedPool(crossFallback);
+
+    if (chosen.length < DISTRACTOR_COUNT) {
+      const crossEncountered = [];
+      const crossUnseen = [];
+      for (let i = 0; i < allEntries.length; i++) {
+        const cand = allEntries[i];
+        if (cand.pos === targetPos) continue;
+        if (!allowFutureGroups && cand.group > targetGroup) continue;
+        if (computeValidOverlap(cand) < 0) continue;
+        const { level, isFlagged } = getCandidateProgress(cand);
+        const weighted = { cand, weight: getCandidateWeight(cand, level, isFlagged) };
+        if (level > 0) crossEncountered.push(weighted);
+        else crossUnseen.push(weighted);
+      }
+      addWeightedPool(crossEncountered);
+      if (chosen.length < DISTRACTOR_COUNT) addWeightedPool(crossUnseen);
+    }
   }
 
   return chosen.slice(0, DISTRACTOR_COUNT);
