@@ -1,7 +1,9 @@
-const CACHE_NAME = 'learngre-v5';
+const CACHE_NAME = 'learngre-v6';
 const FONT_CACHE_NAME = 'learngre-fonts';
 
-// Static application assets to pre-cache on install
+// Static application assets to pre-cache on install.
+// Note: data/question_templates.jsonl (~8.26 MB) is cached at runtime by Strategy 2
+// so SW install/update does not compete with initial page data loading.
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -17,8 +19,7 @@ const PRECACHE_ASSETS = [
   './js/session.js',
   './js/distractor.js',
   './js/ui.js',
-  './data/vocab.jsonl',
-  './data/question_templates.jsonl'
+  './data/vocab.jsonl'
 ];
 
 self.addEventListener('install', (event) => {
@@ -46,6 +47,17 @@ self.addEventListener('activate', (event) => {
     }).then(() => self.clients.claim())
   );
 });
+
+function cacheResponseInBackground(event, request, response) {
+  const responseToCache = response.clone();
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.put(request, responseToCache))
+      .catch((err) => {
+        console.warn('Service Worker cache write failed:', err);
+      })
+  );
+}
 
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
@@ -83,16 +95,16 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
+            cacheResponseInBackground(event, event.request, networkResponse);
           }
           return networkResponse;
         })
         .catch(async () => {
-          const cachedResponse = await caches.match(event.request, { ignoreSearch: true });
-          return cachedResponse || caches.match('./index.html') || caches.match('./');
+          const cachedResponse =
+            (await caches.match(event.request, { ignoreSearch: true })) ||
+            (await caches.match('./index.html')) ||
+            (await caches.match('./'));
+          return cachedResponse || Response.error();
         })
     );
     return;
@@ -112,14 +124,14 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
+            cacheResponseInBackground(event, event.request, networkResponse);
           }
           return networkResponse;
         })
-        .catch(() => caches.match(event.request, { ignoreSearch: true }))
+        .catch(async () => {
+          const cachedResponse = await caches.match(event.request, { ignoreSearch: true });
+          return cachedResponse || Response.error();
+        })
     );
     return;
   }
@@ -131,18 +143,16 @@ self.addEventListener('fetch', (event) => {
         return cachedResponse;
       }
 
-      return fetch(event.request).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+      return fetch(event.request)
+        .then((networkResponse) => {
+          if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+            return networkResponse;
+          }
+
+          cacheResponseInBackground(event, event.request, networkResponse);
           return networkResponse;
-        }
-
-        const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(event.request, responseToCache);
-        });
-
-        return networkResponse;
-      });
+        })
+        .catch(() => Response.error());
     })
   );
 });

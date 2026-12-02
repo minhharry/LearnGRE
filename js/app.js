@@ -95,11 +95,36 @@ class AppController {
     renderTopBar(this.storageData, isBackupDue(this.storageData.last_backup));
 
     // Load Data
-    await this.loadDataFiles();
+    const dataLoaded = await this.loadDataFiles();
+    if (!dataLoaded) {
+      return;
+    }
 
     // Render initial view
     this.renderSidebar();
     this.renderCurrentView();
+  }
+
+  /**
+   * Fetches a resource with one retry on transient network/abort errors.
+   */
+  async fetchTextWithRetry(url, maxAttempts = 2) {
+    let lastError = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} while loading ${url}`);
+        }
+        return await res.text();
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
+    }
+    throw lastError;
   }
 
   /**
@@ -112,29 +137,35 @@ class AppController {
       }
       const vocabPath = pathsConfig.vocab_jsonl;
       const questionsPath = pathsConfig.question_templates_jsonl;
-      const [vocabRes, questionsRes] = await Promise.all([
-        fetch(vocabPath),
-        fetch(questionsPath),
+      const [vocabResult, questionsResult] = await Promise.allSettled([
+        this.fetchTextWithRetry(vocabPath),
+        this.fetchTextWithRetry(questionsPath),
       ]);
 
-      if (!vocabRes.ok || !questionsRes.ok) {
-        throw new Error('Data files could not be loaded over network.');
+      if (vocabResult.status === 'fulfilled') {
+        this.vocabList = vocabResult.value
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0)
+          .map((line) => JSON.parse(line));
       }
 
-      const vocabText = await vocabRes.text();
-      const questionsText = await questionsRes.text();
+      if (questionsResult.status === 'fulfilled') {
+        this.questionTemplates = questionsResult.value
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0)
+          .map((line) => JSON.parse(line));
+      }
 
-      this.vocabList = vocabText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .map((line) => JSON.parse(line));
+      if (vocabResult.status === 'rejected') {
+        throw vocabResult.reason;
+      }
+      if (questionsResult.status === 'rejected') {
+        console.warn('Could not load question_templates.jsonl:', questionsResult.reason);
+      }
 
-      this.questionTemplates = questionsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .map((line) => JSON.parse(line));
+      return true;
     } catch (err) {
       console.warn('Network fetch error (likely running under file:// or offline):', err);
       // Fallback notification in stage if completely empty
@@ -150,6 +181,7 @@ class AppController {
           </div>
         `;
       }
+      return false;
     }
   }
 
