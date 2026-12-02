@@ -206,15 +206,65 @@ export function recordCompletedSession(storageData) {
   return storageData.progression.today_sessions_count;
 }
 
+let pendingSaveData = null;
+let pendingSaveTimerId = null;
+
 /**
- * Saves state directly into localStorage.
+ * Flushes any deferred progress save immediately to localStorage.
+ */
+export function flushPendingSave() {
+  if (pendingSaveTimerId !== null) {
+    clearTimeout(pendingSaveTimerId);
+    pendingSaveTimerId = null;
+  }
+  if (pendingSaveData) {
+    const dataToWrite = pendingSaveData;
+    pendingSaveData = null;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToWrite));
+    } catch (error) {
+      console.error('Failed to save progress to localStorage:', error);
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPendingSave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushPendingSave();
+    }
+  });
+}
+
+/**
+ * Saves state directly into localStorage (clearing any pending deferred write).
  */
 export function saveProgressData(data) {
+  if (pendingSaveTimerId !== null) {
+    clearTimeout(pendingSaveTimerId);
+    pendingSaveTimerId = null;
+  }
+  pendingSaveData = null;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch (error) {
     console.error('Failed to save progress to localStorage:', error);
   }
+}
+
+/**
+ * Schedules a non-blocking localStorage save after the current UI frame paints,
+ * preventing JSON serialization from causing click/drag jank on weak CPUs.
+ */
+export function scheduleSaveProgressData(data, delayMs = 0) {
+  pendingSaveData = data;
+  if (pendingSaveTimerId !== null) {
+    clearTimeout(pendingSaveTimerId);
+  }
+  pendingSaveTimerId = setTimeout(() => {
+    flushPendingSave();
+  }, delayMs);
 }
 
 /**
@@ -346,7 +396,7 @@ export function getDueWordsAcrossAllGroups(vocabList, storageData, lookaheadMs =
   return vocabList.filter((word) => {
     const record = storageData.words[word.id];
     if (!record || !record.level || record.level <= 0 || !record.next_review) return false;
-    const reviewTime = new Date(record.next_review).getTime();
+    const reviewTime = Date.parse(record.next_review);
     return !isNaN(reviewTime) && reviewTime <= cutoff;
   });
 }
@@ -361,7 +411,7 @@ export function countDueWords(storageData, lookaheadMs = SRS_CONFIG.due_lookahea
   for (const wordId of Object.keys(storageData.words)) {
     const record = storageData.words[wordId];
     if (record && record.level > 0 && record.next_review) {
-      const reviewTime = new Date(record.next_review).getTime();
+      const reviewTime = Date.parse(record.next_review);
       if (!isNaN(reviewTime) && reviewTime <= cutoff) {
         count++;
       }

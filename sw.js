@@ -1,4 +1,4 @@
-const CACHE_NAME = 'learngre-v6';
+const CACHE_NAME = 'learngre-v7';
 const FONT_CACHE_NAME = 'learngre-fonts';
 
 // Static application assets to pre-cache on install.
@@ -110,15 +110,40 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strategy 2: Application Scripts, Styles, and JSONL data -> Network-First (fallback to Cache when offline)
+  // Strategy 2A: JSONL Vocabulary & Question Templates -> Stale-While-Revalidate
+  // Returns cached 8.26 MB data immediately on repeat visits while refreshing in background.
+  if (requestUrl.pathname.endsWith('.jsonl')) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cachedResponse = await cache.match(event.request, { ignoreSearch: true });
+        const networkPromise = fetch(event.request)
+          .then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              cache.put(event.request, networkResponse.clone());
+            }
+            return networkResponse;
+          })
+          .catch(() => null);
+
+        if (cachedResponse) {
+          event.waitUntil(networkPromise);
+          return cachedResponse;
+        }
+        const networkResponse = await networkPromise;
+        return networkResponse || Response.error();
+      })
+    );
+    return;
+  }
+
+  // Strategy 2B: Application Scripts, Styles, and Config -> Network-First (fallback to Cache when offline)
   // Ensures newest code and UI updates deployed to GitHub Pages apply immediately without getting trapped in stale cache!
   if (
     event.request.destination === 'script' ||
     event.request.destination === 'style' ||
     requestUrl.pathname.endsWith('.js') ||
     requestUrl.pathname.endsWith('.css') ||
-    requestUrl.pathname.endsWith('.json') ||
-    requestUrl.pathname.endsWith('.jsonl')
+    requestUrl.pathname.endsWith('.json')
   ) {
     event.respondWith(
       fetch(event.request)

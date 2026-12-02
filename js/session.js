@@ -22,28 +22,63 @@ export class SessionManager {
    * @param {Object} options.storageData - User's stored progress.
    * @param {string} [options.mode='standard'] - 'standard' | 'errors' | 'speed_match_only' | 'all_due'.
    */
-  constructor({ group, vocabList, questionTemplates, storageData, mode = 'standard' }) {
+  constructor({
+    group,
+    vocabList,
+    questionTemplates = [],
+    storageData,
+    mode = 'standard',
+    vocabById = null,
+    vocabByWordList = null,
+    vocabByGroup = null,
+    questionsByTargetId = null,
+  }) {
     this.group = group;
     this.allVocab = vocabList;
     this.allQuestions = questionTemplates;
     this.storageData = storageData;
     this.mode = mode;
 
-    this.vocabById = new Map(vocabList.map((w) => [w.id, w]));
-    this.vocabByWordList = new Map();
-    for (const w of vocabList) {
-      const key = w.word.toLowerCase().trim();
-      if (!this.vocabByWordList.has(key)) {
-        this.vocabByWordList.set(key, []);
+    this.vocabById = vocabById || new Map(vocabList.map((w) => [w.id, w]));
+    if (vocabByWordList) {
+      this.vocabByWordList = vocabByWordList;
+    } else {
+      this.vocabByWordList = new Map();
+      for (const w of vocabList) {
+        const key = w.word.toLowerCase().trim();
+        let list = this.vocabByWordList.get(key);
+        if (!list) {
+          list = [];
+          this.vocabByWordList.set(key, list);
+        }
+        list.push(w);
       }
-      this.vocabByWordList.get(key).push(w);
     }
-    this.questionsByTargetId = new Map();
-    for (const q of questionTemplates) {
-      if (!this.questionsByTargetId.has(q.target_id)) {
-        this.questionsByTargetId.set(q.target_id, []);
+    if (vocabByGroup) {
+      this.vocabByGroup = vocabByGroup;
+    } else {
+      this.vocabByGroup = new Map();
+      for (const w of vocabList) {
+        let list = this.vocabByGroup.get(w.group);
+        if (!list) {
+          list = [];
+          this.vocabByGroup.set(w.group, list);
+        }
+        list.push(w);
       }
-      this.questionsByTargetId.get(q.target_id).push(q);
+    }
+    if (questionsByTargetId) {
+      this.questionsByTargetId = questionsByTargetId;
+    } else {
+      this.questionsByTargetId = new Map();
+      for (const q of questionTemplates) {
+        let list = this.questionsByTargetId.get(q.target_id);
+        if (!list) {
+          list = [];
+          this.questionsByTargetId.set(q.target_id, list);
+        }
+        list.push(q);
+      }
     }
 
     this.queue = [];
@@ -67,8 +102,7 @@ export class SessionManager {
    */
   buildSessionQueue() {
     this.queue = [];
-    const nowIso = new Date().toISOString();
-    const groupWords = this.allVocab.filter((w) => w.group === this.group);
+    const groupWords = this.vocabByGroup.get(this.group) || [];
 
     const speedMatchPairs = sessionConfig.speed_match_pair_count;
     const allDueFallbackSize = sessionConfig.all_due_fallback_size;
@@ -83,21 +117,19 @@ export class SessionManager {
       const enableSpeedMatch = this.isSpeedMatchEnabled();
       if (enableSpeedMatch && selectedWords.length >= speedMatchPairs) {
         const warmUpWords = selectedWords.slice(0, speedMatchPairs);
-        this.queue.push(this.createSpeedMatchQuestion(warmUpWords));
+        this.queue.push({ kind: 'SPEED_MATCH', words: warmUpWords });
 
         // Core: Random among enabled types for ALL due words
         // Move warm-up words to the end of core questions to avoid immediate recency bias
         const remainingWords = selectedWords.slice(speedMatchPairs);
         const coreWords = [...remainingWords, ...shuffleArray(warmUpWords)];
         for (let i = 0; i < coreWords.length; i++) {
-          const word = coreWords[i];
-          this.queue.push(this.createRandomQuestion(word));
+          this.queue.push({ kind: 'RANDOM', word: coreWords[i] });
         }
       } else {
         // Core: Random among enabled types for ALL due words
         for (let i = 0; i < selectedWords.length; i++) {
-          const word = selectedWords[i];
-          this.queue.push(this.createRandomQuestion(word));
+          this.queue.push({ kind: 'RANDOM', word: selectedWords[i] });
         }
       }
       return;
@@ -112,7 +144,7 @@ export class SessionManager {
 
       const selected = flaggedWords.length > 0 ? flaggedWords : groupWords.slice(0, errorsFallbackSize);
       for (const word of selected) {
-        this.queue.push(this.createQuestionForWord(word));
+        this.queue.push({ kind: 'RANDOM', word });
       }
       return;
     }
@@ -140,11 +172,13 @@ export class SessionManager {
     const priorReviewPool = [];
     const defaultGroup = generationConfig.default_group;
     if (this.group > defaultGroup) {
-      const priorWords = this.allVocab.filter((w) => w.group < this.group);
-      for (const word of priorWords) {
-        const rec = this.storageData.words[word.id];
-        if (rec && (rec.flagged_error || (rec.next_review && rec.next_review <= reviewCutoffIso))) {
-          priorReviewPool.push(word);
+      for (let g = 1; g < this.group; g++) {
+        const priorGroupWords = this.vocabByGroup.get(g) || [];
+        for (const word of priorGroupWords) {
+          const rec = this.storageData.words[word.id];
+          if (rec && (rec.flagged_error || (rec.next_review && rec.next_review <= reviewCutoffIso))) {
+            priorReviewPool.push(word);
+          }
         }
       }
     }
@@ -221,7 +255,7 @@ export class SessionManager {
       );
       for (let i = 0; i < chunks; i++) {
         const slice = pool.slice(i * speedMatchPairs, (i + 1) * speedMatchPairs);
-        this.queue.push(this.createSpeedMatchQuestion(slice));
+        this.queue.push({ kind: 'SPEED_MATCH', words: slice });
       }
       return;
     }
@@ -230,21 +264,19 @@ export class SessionManager {
     const enableSpeedMatch = this.isSpeedMatchEnabled();
     if (enableSpeedMatch && targetWords.length >= speedMatchPairs) {
       const warmUpWords = targetWords.slice(0, speedMatchPairs);
-      this.queue.push(this.createSpeedMatchQuestion(warmUpWords));
+      this.queue.push({ kind: 'SPEED_MATCH', words: warmUpWords });
 
       // Core: Random among enabled question types (TC, Flash Recall, Reverse Flash Recall)
       // Move warm-up words to the end of the session to test delayed recall instead of immediate recency
       const remainingTargetWords = targetWords.slice(speedMatchPairs);
       const coreWords = [...remainingTargetWords, ...shuffleArray(warmUpWords)];
       for (let i = 0; i < coreWords.length; i++) {
-        const word = coreWords[i];
-        this.queue.push(this.createRandomQuestion(word));
+        this.queue.push({ kind: 'RANDOM', word: coreWords[i] });
       }
     } else {
       // Core: Random among enabled question types (TC, Flash Recall, Reverse Flash Recall)
       for (let i = 0; i < targetWords.length; i++) {
-        const word = targetWords[i];
-        this.queue.push(this.createRandomQuestion(word));
+        this.queue.push({ kind: 'RANDOM', word: targetWords[i] });
       }
     }
   }
@@ -500,15 +532,26 @@ export class SessionManager {
   }
 
   /**
+   * Materializes a lazy queue descriptor into a concrete question object on demand.
+   */
+  materializeQueueItem(item) {
+    if (!item) return null;
+    if (item.type) return item;
+    if (item.kind === 'SPEED_MATCH') {
+      return this.createSpeedMatchQuestion(item.words);
+    }
+    return this.createRandomQuestion(item.word);
+  }
+
+  /**
    * Pushes word to redemption queue to re-test at session end.
    */
   queueRedemption(word) {
     if (!word) return;
     // Check if not already in redemption
-    const exists = this.redemptionQueue.some((q) => q.targetId === word.id);
+    const exists = this.redemptionQueue.some((q) => q.targetId === word.id || (q.word && q.word.id === word.id));
     if (!exists) {
-      // Pick a random question type
-      this.redemptionQueue.push(this.createRandomQuestion(word));
+      this.redemptionQueue.push({ kind: 'RANDOM', word, targetId: word.id });
     }
   }
 
@@ -518,13 +561,16 @@ export class SessionManager {
   nextQuestion() {
     this.currentIndex++;
     if (this.currentIndex < this.queue.length) {
-      this.currentQuestion = this.queue[this.currentIndex];
+      const materialized = this.materializeQueueItem(this.queue[this.currentIndex]);
+      this.queue[this.currentIndex] = materialized;
+      this.currentQuestion = materialized;
       return { question: this.currentQuestion, isRedemption: false, done: false };
     }
 
     // Primary queue completed, check redemption queue
     if (this.redemptionQueue.length > 0) {
-      this.currentQuestion = this.redemptionQueue.shift();
+      const nextItem = this.redemptionQueue.shift();
+      this.currentQuestion = this.materializeQueueItem(nextItem);
       return { question: this.currentQuestion, isRedemption: true, done: false };
     }
 
@@ -572,7 +618,7 @@ export class SessionManager {
     // Check if group unlock condition is met:
     // Progressive syllabus: Unlock next group when all 30 words in current group have been introduced (level0 === 0)
     // Mastery milestone: >= 85% of words in current group at Level >= 3
-    const groupWords = this.allVocab.filter((w) => w.group === this.group);
+    const groupWords = this.vocabByGroup.get(this.group) || [];
     let level3Or4 = 0;
     let level0 = 0;
 

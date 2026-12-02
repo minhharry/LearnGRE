@@ -7,6 +7,7 @@ import { APP_CONFIG, CONFIG_LOAD_STATUS } from './config.js';
 import {
   loadProgressData,
   saveProgressData,
+  scheduleSaveProgressData,
   ensureWordRecord,
   isBackupDue,
   exportProgressJson,
@@ -18,6 +19,7 @@ import {
   countDueWords,
   getQuestionModesSummary,
 } from './storage.js';
+import { warmDistractorIndex } from './distractor.js';
 import { evaluateWordAnswer } from './srs.js';
 import { SessionManager } from './session.js';
 
@@ -51,13 +53,20 @@ import {
   renderNewWordPreviewScreen,
   updateSpeechPreferences,
   getAvailableEnglishVoices,
+  cancelPendingAutoAudio,
   ICONS,
 } from './ui.js';
 
 class AppController {
   constructor() {
     this.vocabList = [];
+    this.vocabById = new Map();
+    this.vocabByWordList = new Map();
+    this.vocabByGroup = new Map();
     this.questionTemplates = [];
+    this.questionsByTargetId = new Map();
+    this.templatesReadyPromise = null;
+    this.flushTemplatesSync = false;
     this.storageData = loadProgressData();
     this.currentGroup = this.storageData.progression.current_group || generationConfig.default_group;
     this.activeSession = null;
@@ -94,15 +103,82 @@ class AppController {
     // Check backup due status
     renderTopBar(this.storageData, isBackupDue(this.storageData.last_backup));
 
-    // Load Data
+    // Load Data (renders immediately once vocab.jsonl is ready; templates parse in background)
     const dataLoaded = await this.loadDataFiles();
     if (!dataLoaded) {
       return;
     }
 
-    // Render initial view
+    // Render initial view immediately
     this.renderSidebar();
     this.renderCurrentView();
+
+    // Pre-warm distractor index shortly after first paint so initial render stays responsive
+    setTimeout(() => {
+      warmDistractorIndex(this.vocabList);
+    }, 30);
+  }
+
+  /**
+   * Parses JSONL text without intermediate split/map/filter array allocations.
+   */
+  parseJsonlLines(text, onRecord) {
+    let start = 0;
+    const len = text.length;
+    while (start < len) {
+      let end = text.indexOf('\n', start);
+      if (end === -1) end = len;
+      const line = text.slice(start, end).trim();
+      if (line.length > 0) {
+        onRecord(JSON.parse(line));
+      }
+      start = end + 1;
+    }
+  }
+
+  /**
+   * Parses question_templates.jsonl in ~6ms main-thread chunks to avoid freezing weak CPUs,
+   * or flushes remaining lines immediately if a session starts before background parsing finishes.
+   */
+  async parseTemplatesChunked(text) {
+    let start = 0;
+    const len = text.length;
+    const templates = this.questionTemplates;
+    const byTarget = this.questionsByTargetId;
+
+    while (start < len) {
+      const sliceStartTime = this.flushTemplatesSync ? 0 : performance.now();
+      let processedInSlice = 0;
+
+      while (start < len) {
+        let end = text.indexOf('\n', start);
+        if (end === -1) end = len;
+        const line = text.slice(start, end).trim();
+        start = end + 1;
+
+        if (line.length > 0) {
+          const item = JSON.parse(line);
+          templates.push(item);
+          let list = byTarget.get(item.target_id);
+          if (!list) {
+            list = [];
+            byTarget.set(item.target_id, list);
+          }
+          list.push(item);
+        }
+
+        processedInSlice++;
+        if (!this.flushTemplatesSync && (processedInSlice & 63) === 0) {
+          if (performance.now() - sliceStartTime >= 6) {
+            break;
+          }
+        }
+      }
+
+      if (start < len && !this.flushTemplatesSync) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
   }
 
   /**
@@ -128,7 +204,7 @@ class AppController {
   }
 
   /**
-   * Loads vocab.jsonl and question_templates.jsonl asynchronously.
+   * Loads vocab.jsonl immediately and question_templates.jsonl in the background.
    */
   async loadDataFiles() {
     try {
@@ -137,33 +213,42 @@ class AppController {
       }
       const vocabPath = pathsConfig.vocab_jsonl;
       const questionsPath = pathsConfig.question_templates_jsonl;
-      const [vocabResult, questionsResult] = await Promise.allSettled([
-        this.fetchTextWithRetry(vocabPath),
-        this.fetchTextWithRetry(questionsPath),
-      ]);
 
-      if (vocabResult.status === 'fulfilled') {
-        this.vocabList = vocabResult.value
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0)
-          .map((line) => JSON.parse(line));
-      }
+      // Start both fetches in parallel, but don't block first paint on the 8.26 MB templates file
+      const vocabPromise = this.fetchTextWithRetry(vocabPath);
+      const questionsPromise = this.fetchTextWithRetry(questionsPath)
+        .then((text) => this.parseTemplatesChunked(text))
+        .catch((err) => {
+          console.warn('Could not load question_templates.jsonl:', err);
+        });
 
-      if (questionsResult.status === 'fulfilled') {
-        this.questionTemplates = questionsResult.value
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0)
-          .map((line) => JSON.parse(line));
-      }
+      this.templatesReadyPromise = questionsPromise;
 
-      if (vocabResult.status === 'rejected') {
-        throw vocabResult.reason;
-      }
-      if (questionsResult.status === 'rejected') {
-        console.warn('Could not load question_templates.jsonl:', questionsResult.reason);
-      }
+      const vocabText = await vocabPromise;
+      this.vocabList = [];
+      this.vocabById.clear();
+      this.vocabByWordList.clear();
+      this.vocabByGroup.clear();
+
+      this.parseJsonlLines(vocabText, (wordObj) => {
+        this.vocabList.push(wordObj);
+        this.vocabById.set(wordObj.id, wordObj);
+
+        const wordKey = wordObj.word.toLowerCase().trim();
+        let wordList = this.vocabByWordList.get(wordKey);
+        if (!wordList) {
+          wordList = [];
+          this.vocabByWordList.set(wordKey, wordList);
+        }
+        wordList.push(wordObj);
+
+        let groupList = this.vocabByGroup.get(wordObj.group);
+        if (!groupList) {
+          groupList = [];
+          this.vocabByGroup.set(wordObj.group, groupList);
+        }
+        groupList.push(wordObj);
+      });
 
       return true;
     } catch (err) {
@@ -185,26 +270,30 @@ class AppController {
     }
   }
 
-  renderSidebar(searchQuery = this.sidebarSearchQuery) {
+  renderSidebar(searchQuery = this.sidebarSearchQuery, options = {}) {
     this.sidebarSearchQuery = typeof searchQuery === 'string' ? searchQuery : '';
     renderSidebarGroups({
       vocabList: this.vocabList,
+      vocabByGroup: this.vocabByGroup,
       storageData: this.storageData,
       currentGroup: this.currentGroup,
       currentView: this.currentView,
       searchQuery: this.sidebarSearchQuery,
+      activeOnly: Boolean(options.activeOnly),
       onSelectGroup: (g) => {
         this.currentGroup = g;
         this.storageData.progression.current_group = g;
-        saveProgressData(this.storageData);
+        scheduleSaveProgressData(this.storageData);
         this.currentView = 'dashboard';
-        this.renderSidebar();
+        this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
         this.renderCurrentView();
         this.closeDrawer();
       },
     });
 
-    renderTopBar(this.storageData, isBackupDue(this.storageData.last_backup));
+    if (!options.skipTopBar) {
+      renderTopBar(this.storageData, isBackupDue(this.storageData.last_backup));
+    }
   }
 
   renderCurrentView() {
@@ -237,36 +326,37 @@ class AppController {
     if (this.currentView === 'overview') {
       renderOverviewDashboard({
         vocabList: this.vocabList,
+        vocabByGroup: this.vocabByGroup,
         storageData: this.storageData,
         onReturnGroups: () => {
           this.currentView = 'dashboard';
-          this.renderSidebar();
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
           this.renderCurrentView();
         },
         onSelectGroup: (g) => {
           this.currentGroup = g;
           this.storageData.progression.current_group = g;
-          saveProgressData(this.storageData);
+          scheduleSaveProgressData(this.storageData);
           this.currentView = 'dashboard';
-          this.renderSidebar();
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
           this.renderCurrentView();
         },
         onStartGroupSession: (g) => {
           this.currentGroup = g;
           this.storageData.progression.current_group = g;
-          saveProgressData(this.storageData);
+          scheduleSaveProgressData(this.storageData);
           this.startSession('standard');
         },
         onStartSpeedMatch: (g) => {
           this.currentGroup = g;
           this.storageData.progression.current_group = g;
-          saveProgressData(this.storageData);
+          scheduleSaveProgressData(this.storageData);
           this.startSession('speed_match_only');
         },
         onStartAllDueSession: () => this.handleStartAllDueSession(),
         onViewErrorNotebook: () => {
           this.currentView = 'errors';
-          this.renderSidebar();
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
           this.renderCurrentView();
         },
       });
@@ -274,6 +364,8 @@ class AppController {
       renderGroupDashboard({
         group: this.currentGroup,
         vocabList: this.vocabList,
+        vocabByGroup: this.vocabByGroup,
+        vocabById: this.vocabById,
         storageData: this.storageData,
         onStartSession: () => this.startSession('standard'),
         onStartSpeedMatch: () => this.startSession('speed_match_only'),
@@ -281,7 +373,7 @@ class AppController {
         onStartAllDueSession: () => this.handleStartAllDueSession(),
         onViewOverview: () => {
           this.currentView = 'overview';
-          this.renderSidebar();
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
           this.renderCurrentView();
         },
         onOpenQuestionSettings: () => this.openQuestionSettingsModal(),
@@ -292,7 +384,7 @@ class AppController {
         storageData: this.storageData,
         onReturnGroups: () => {
           this.currentView = 'dashboard';
-          this.renderSidebar();
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
           this.renderCurrentView();
         },
         onStartErrorSession: () => this.startSession('errors'),
@@ -324,17 +416,25 @@ class AppController {
   /**
    * Starts a new practice session.
    */
-  startSession(mode = 'standard') {
+  async startSession(mode = 'standard') {
     stopCountdownTimer();
+    if (mode !== 'speed_match_only' && this.templatesReadyPromise) {
+      this.flushTemplatesSync = true;
+      await this.templatesReadyPromise;
+    }
+
     this.currentView = 'session';
     document.body.classList.add('in-session');
-    this.renderSidebar();
     this.activeSession = new SessionManager({
       group: this.currentGroup,
       vocabList: this.vocabList,
       questionTemplates: this.questionTemplates,
       storageData: this.storageData,
       mode,
+      vocabById: this.vocabById,
+      vocabByWordList: this.vocabByWordList,
+      vocabByGroup: this.vocabByGroup,
+      questionsByTargetId: this.questionsByTargetId,
     });
 
     if (this.activeSession.newWords && this.activeSession.newWords.length > 0 && mode !== 'speed_match_only') {
@@ -415,6 +515,7 @@ class AppController {
   }
 
   handleExitSession() {
+    cancelPendingAutoAudio();
     this.isPreviewingNewWords = false;
     this.currentView = 'dashboard';
     document.body.classList.remove('in-session');
@@ -426,6 +527,7 @@ class AppController {
    * Advances session queue to next question.
    */
   advanceToNextQuestion() {
+    cancelPendingAutoAudio();
     this.isWaitingForContinue = false;
     const { question, isRedemption, done } = this.activeSession.nextQuestion();
 
@@ -697,9 +799,8 @@ class AppController {
       elapsedMs: responseTimeMs,
     });
 
-    // Per-Question Checkpoint Persistence
-    saveProgressData(this.storageData);
-    renderTopBar(this.storageData, isBackupDue(this.storageData.last_backup));
+    // Per-Question Checkpoint Persistence (deferred past UI paint to eliminate click lag)
+    scheduleSaveProgressData(this.storageData);
   }
 
   /**
@@ -773,10 +874,18 @@ class AppController {
       this.closeDrawer();
     });
 
-    // Search bar in sidebar
+    // Search bar in sidebar (debounced to avoid re-rendering 32 group cards on every keystroke)
     const searchInput = document.getElementById('sidebar-search-input');
+    let searchDebounceId = null;
     searchInput?.addEventListener('input', (e) => {
-      this.renderSidebar(e.target.value);
+      const value = e.target.value;
+      if (searchDebounceId !== null) {
+        clearTimeout(searchDebounceId);
+      }
+      searchDebounceId = setTimeout(() => {
+        searchDebounceId = null;
+        this.renderSidebar(value, { skipTopBar: true });
+      }, 120);
     });
 
     // Auto Pronounce Audio Toggle Button
@@ -908,7 +1017,7 @@ class AppController {
         volumeVal.textContent = `${Math.round(vol * 100)}%${vol === 1 ? ' (Tối đa)' : ''}`;
       }
       updateSpeechPreferences({ volume: vol });
-      saveProgressData(this.storageData);
+      scheduleSaveProgressData(this.storageData, 200);
     });
 
     rateSlider?.addEventListener('input', (e) => {
@@ -918,7 +1027,7 @@ class AppController {
         rateVal.textContent = `${rate.toFixed(2)}x`;
       }
       updateSpeechPreferences({ rate });
-      saveProgressData(this.storageData);
+      scheduleSaveProgressData(this.storageData, 200);
     });
 
     pitchSlider?.addEventListener('input', (e) => {
@@ -928,7 +1037,7 @@ class AppController {
         pitchVal.textContent = `${pitch.toFixed(2)}x`;
       }
       updateSpeechPreferences({ pitch });
-      saveProgressData(this.storageData);
+      scheduleSaveProgressData(this.storageData, 200);
     });
 
     voiceSelect?.addEventListener('change', (e) => {
@@ -1262,10 +1371,13 @@ class AppController {
     if (!handle || !sidebar) return;
 
     let isDragging = false;
+    let pendingWidth = null;
+    let rafId = null;
 
-    handle.addEventListener('mousedown', (e) => {
+    handle.addEventListener('mousedown', () => {
       isDragging = true;
       handle.classList.add('dragging');
+      sidebar.classList.add('resizing');
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
     });
@@ -1274,18 +1386,35 @@ class AppController {
       if (!isDragging) return;
       const minW = uiConfig.sidebar_min_width;
       const maxW = uiConfig.sidebar_max_width;
-      const newWidth = Math.min(Math.max(e.clientX, minW), maxW);
-      sidebar.style.width = `${newWidth}px`;
-      this.storageData.ui_prefs.sidebar_width = newWidth;
+      pendingWidth = Math.min(Math.max(e.clientX, minW), maxW);
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (pendingWidth !== null) {
+            sidebar.style.width = `${pendingWidth}px`;
+            this.storageData.ui_prefs.sidebar_width = pendingWidth;
+          }
+        });
+      }
     });
 
     window.addEventListener('mouseup', () => {
       if (isDragging) {
         isDragging = false;
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (pendingWidth !== null) {
+          sidebar.style.width = `${pendingWidth}px`;
+          this.storageData.ui_prefs.sidebar_width = pendingWidth;
+          pendingWidth = null;
+        }
         handle.classList.remove('dragging');
+        sidebar.classList.remove('resizing');
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
-        saveProgressData(this.storageData);
+        scheduleSaveProgressData(this.storageData, 50);
       }
     });
   }

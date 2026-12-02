@@ -183,7 +183,7 @@ body.in-session .split-handle {
   border: 1px solid transparent;
   font-size: 12px;
   font-weight: 500;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .icon-btn:hover {
@@ -202,7 +202,6 @@ body.in-session .split-handle {
   background-color: var(--warning-bg);
   color: var(--warning-text);
   border: 1px solid var(--warning-border);
-  animation: pulse-success 2s infinite;
 }
 
 /* --------------------------------------------------------------------------
@@ -230,6 +229,10 @@ body.in-session .split-handle {
   overflow: hidden;
   transition: width var(--transition-fast);
   z-index: 10;
+}
+
+.sidebar.resizing {
+  transition: none !important;
 }
 
 .sidebar-header {
@@ -277,7 +280,7 @@ body.in-session .split-handle {
   font-size: 13px;
   color: var(--text-body);
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .sidebar-search-input:focus {
@@ -311,7 +314,7 @@ body.in-session .split-handle {
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
   cursor: pointer;
   position: relative;
 }
@@ -417,6 +420,7 @@ body.in-session .split-handle {
   overflow-y: auto;
   padding: 10px 12px;
   min-height: 0;
+  overscroll-behavior: contain;
 }
 
 /* Sidebar Footer (Backup / Settings) */
@@ -442,7 +446,7 @@ body.in-session .split-handle {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .sidebar-footer-btn:hover {
@@ -467,7 +471,8 @@ body.in-session .split-handle {
   margin-bottom: 4px;
   cursor: pointer;
   background-color: transparent;
-  transition: all var(--transition-fast);
+  contain: layout style;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .group-item-card:hover {
@@ -657,7 +662,7 @@ body.in-session .split-handle {
   color: var(--text-muted);
   padding: 4px;
   border-radius: var(--radius-xs);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .modal-close-btn:hover {

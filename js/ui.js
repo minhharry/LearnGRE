@@ -101,6 +101,23 @@ let cachedSpeechVoices = [];
 let preferredSpeechVoice = null;
 let activeSpeechUtterance = null;
 let speechQueueTimeoutId = null;
+let autoAudioTimerId = null;
+
+export function cancelPendingAutoAudio() {
+  if (autoAudioTimerId !== null) {
+    clearTimeout(autoAudioTimerId);
+    autoAudioTimerId = null;
+  }
+}
+
+function scheduleAutoAudio(word, delayMs) {
+  cancelPendingAutoAudio();
+  if (!word) return;
+  autoAudioTimerId = setTimeout(() => {
+    autoAudioTimerId = null;
+    playPronunciation(word);
+  }, delayMs);
+}
 
 let activeSpeechConfig = {
   volume: audioDefaults.volume,
@@ -232,6 +249,7 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 export function playPronunciation(word, customOverrides = null) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window) || !word) return;
 
+  cancelPendingAutoAudio();
   if (speechQueueTimeoutId !== null) {
     clearTimeout(speechQueueTimeoutId);
     speechQueueTimeoutId = null;
@@ -426,30 +444,59 @@ export function renderThemeButton(theme) {
  */
 export function renderSidebarGroups({
   vocabList,
+  vocabByGroup = null,
   storageData,
   currentGroup,
   currentView = 'dashboard',
   onSelectGroup,
   searchQuery = '',
+  activeOnly = false,
 }) {
   const container = document.getElementById('groups-list-container');
   if (!container) return;
 
+  container.__onSelectGroup = onSelectGroup;
+  if (!container.dataset.delegated) {
+    container.dataset.delegated = '1';
+    container.addEventListener('click', (e) => {
+      const card = e.target.closest('.group-item-card');
+      if (!card || card.classList.contains('locked')) return;
+      const g = parseInt(card.dataset.group, 10);
+      if (!isNaN(g) && typeof container.__onSelectGroup === 'function') {
+        container.__onSelectGroup(g);
+      }
+    });
+  }
+
   const totalGroups = generationConfig.total_groups;
   const wordsPerGroup = generationConfig.words_per_group;
   const masteryThreshold = generationConfig.mastery_threshold_percent;
+  const trimmedQuery = searchQuery.trim();
+
+  // Fast path: only update active group highlight without rebuilding 32 DOM cards
+  if (activeOnly && !trimmedQuery && container.children.length === totalGroups) {
+    const cards = container.children;
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      const g = parseInt(card.dataset.group, 10);
+      const shouldBeActive = currentView === 'dashboard' && g === currentGroup;
+      card.classList.toggle('active', shouldBeActive);
+    }
+    return;
+  }
+
   const isCramMode = storageData.ui_prefs.study_mode === 'cram';
   const unlocked = new Set(storageData.progression.unlocked_groups || [generationConfig.default_group]);
+  const q = trimmedQuery.toLowerCase();
 
   let html = '';
 
   for (let g = 1; g <= totalGroups; g++) {
-    const groupWords = vocabList.filter((w) => w.group === g);
+    const groupWords = vocabByGroup ? (vocabByGroup.get(g) || []) : vocabList.filter((w) => w.group === g);
     const hasData = groupWords.length > 0;
 
     // Filter by search query if present
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
+    if (q) {
       const matches = groupWords.some(
         (w) => w.word.toLowerCase().includes(q) || (w.vi_gloss && w.vi_gloss.toLowerCase().includes(q))
       );
@@ -461,8 +508,8 @@ export function renderSidebarGroups({
 
     // Calculate mastery % for group
     let masteredCount = 0;
-    for (const w of groupWords) {
-      const rec = storageData.words[w.id];
+    for (let i = 0; i < groupWords.length; i++) {
+      const rec = storageData.words[groupWords[i].id];
       if (rec && rec.level >= 3) {
         masteredCount++;
       }
@@ -493,17 +540,6 @@ export function renderSidebarGroups({
   }
 
   container.innerHTML = html;
-
-  // Bind click handlers
-  container.querySelectorAll('.group-item-card').forEach((el) => {
-    el.addEventListener('click', () => {
-      const g = parseInt(el.dataset.group, 10);
-      const isLocked = el.classList.contains('locked');
-      if (!isLocked) {
-        onSelectGroup(g);
-      }
-    });
-  });
 }
 
 let countdownInterval = null;
@@ -573,15 +609,18 @@ export function formatTargetDateTime(timestamp) {
  * Inspects storageData to calculate SRS review deadlines,
  * distinguishing strictly overdue words from upcoming words that can be reviewed early (15-min lookahead).
  */
-export function getNextReviewInfo(storageData, currentGroup, vocabList, lookaheadMs = SRS_CONFIG.due_lookahead_ms) {
+export function getNextReviewInfo(storageData, currentGroup, vocabList, lookaheadMs = SRS_CONFIG.due_lookahead_ms, vocabById = null) {
   const now = Date.now();
   const cutoff = now + (lookaheadMs || 0);
   const wordsWithReview = [];
 
-  for (const w of vocabList) {
-    const rec = storageData.words[w.id];
-    if (rec && rec.next_review) {
-      const reviewTime = new Date(rec.next_review).getTime();
+  if (vocabById && storageData && storageData.words) {
+    for (const wordId of Object.keys(storageData.words)) {
+      const rec = storageData.words[wordId];
+      if (!rec || !rec.next_review) continue;
+      const w = vocabById.get(wordId);
+      if (!w) continue;
+      const reviewTime = Date.parse(rec.next_review);
       if (!isNaN(reviewTime)) {
         wordsWithReview.push({
           id: w.id,
@@ -590,6 +629,22 @@ export function getNextReviewInfo(storageData, currentGroup, vocabList, lookahea
           level: rec.level,
           reviewTime,
         });
+      }
+    }
+  } else {
+    for (const w of vocabList) {
+      const rec = storageData.words[w.id];
+      if (rec && rec.next_review) {
+        const reviewTime = Date.parse(rec.next_review);
+        if (!isNaN(reviewTime)) {
+          wordsWithReview.push({
+            id: w.id,
+            word: w.word,
+            group: w.group,
+            level: rec.level,
+            reviewTime,
+          });
+        }
       }
     }
   }
@@ -661,7 +716,7 @@ function startCountdownTimer(targetTimestamp, onTick, onComplete) {
     if (remaining <= 0) {
       stopCountdownTimer();
       onComplete();
-    } else {
+    } else if (!document.hidden) {
       onTick(remaining);
     }
   }
@@ -676,6 +731,7 @@ function startCountdownTimer(targetTimestamp, onTick, onComplete) {
  */
 export function renderOverviewDashboard({
   vocabList,
+  vocabByGroup = null,
   storageData,
   onSelectGroup,
   onStartGroupSession,
@@ -757,18 +813,18 @@ export function renderOverviewDashboard({
   const weeksData = [];
   const monthLabels = [];
   let lastMonth = -1;
+  const todayTime = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const cursorDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
 
   for (let w = 0; w < totalWeeks; w++) {
     const daysInWeek = [];
     for (let d = 0; d < 7; d++) {
-      const cellDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + (w * 7 + d));
-      const cellTime = new Date(cellDate.getFullYear(), cellDate.getMonth(), cellDate.getDate()).getTime();
-      const todayTime = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+      const cellTime = cursorDate.getTime();
       const isFuture = cellTime > todayTime;
 
-      const year = cellDate.getFullYear();
-      const month = String(cellDate.getMonth() + 1).padStart(2, '0');
-      const day = String(cellDate.getDate()).padStart(2, '0');
+      const year = cursorDate.getFullYear();
+      const month = String(cursorDate.getMonth() + 1).padStart(2, '0');
+      const day = String(cursorDate.getDate()).padStart(2, '0');
       const dateStr = `${year}-${month}-${day}`;
       const count = isFuture ? 0 : (activityMap[dateStr] || 0);
 
@@ -789,7 +845,7 @@ export function renderOverviewDashboard({
 
       // Record month label at start of each month or week 0
       if (d === 0) {
-        const m = cellDate.getMonth();
+        const m = cursorDate.getMonth();
         if (m !== lastMonth) {
           monthLabels.push({ weekIndex: w, label: VI_MONTH_NAMES[m] });
           lastMonth = m;
@@ -805,13 +861,14 @@ export function renderOverviewDashboard({
       }
 
       daysInWeek.push({
-        date: cellDate,
         dateStr,
         count,
         level,
         isFuture,
         dayOfWeek: d,
       });
+
+      cursorDate.setDate(cursorDate.getDate() + 1);
     }
     weeksData.push(daysInWeek);
   }
@@ -843,7 +900,7 @@ export function renderOverviewDashboard({
   // --------------------------------------------------------------------------
   let groupsMatrixHtml = '';
   for (let g = 1; g <= totalGroups; g++) {
-    const groupWords = vocabList.filter((w) => w.group === g);
+    const groupWords = vocabByGroup ? (vocabByGroup.get(g) || []) : vocabList.filter((w) => w.group === g);
     let gMastered = 0;
     for (const w of groupWords) {
       const rec = storageData.words[w.id];
@@ -1175,15 +1232,14 @@ export function renderOverviewDashboard({
     onViewErrorNotebook();
   });
 
-  // Group matrix click handlers
-  stage.querySelectorAll('.matrix-group-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const g = parseInt(btn.dataset.group, 10);
-      const isLocked = btn.classList.contains('is-locked');
-      if (!isLocked) {
-        onSelectGroup(g);
-      }
-    });
+  // Group matrix click handler (single delegated listener instead of 32 closures)
+  stage.querySelector('.groups-matrix-grid')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.matrix-group-btn');
+    if (!btn || btn.classList.contains('is-locked')) return;
+    const g = parseInt(btn.dataset.group, 10);
+    if (!isNaN(g)) {
+      onSelectGroup(g);
+    }
   });
 
   // Auto-scroll heatmap to the right so latest activity (today) is immediately visible on mobile
@@ -1194,19 +1250,20 @@ export function renderOverviewDashboard({
     });
   }
 
-  // Heatmap Tooltip & Touch Event Listeners
+  // Heatmap Tooltip & Touch Event Delegation (3 listeners on container instead of 1,092 per-cell listeners)
   const tooltip = document.getElementById('heatmap-floating-tooltip');
   const infoEl = document.getElementById('heatmap-selected-info');
-  const cells = stage.querySelectorAll('.heatmap-cell');
+  const heatmapGrid = document.getElementById('heatmap-cells-container');
+  let selectedCell = null;
+  let hoveredCell = null;
 
-  cells.forEach((cell) => {
-    // Touch / Click selection (works seamlessly on mobile and desktop)
-    cell.addEventListener('click', () => {
-      const isFuture = cell.dataset.future === 'true';
-      if (isFuture) return;
+  if (heatmapGrid) {
+    heatmapGrid.addEventListener('click', (e) => {
+      const cell = e.target.closest('.heatmap-cell');
+      if (!cell || cell.dataset.future === 'true') return;
+
       const dateStr = cell.dataset.date;
       const count = parseInt(cell.dataset.count, 10) || 0;
-
       const [y, m, d] = dateStr.split('-').map(Number);
       const cellDate = new Date(y, m - 1, d);
       const dayName = VI_DAY_NAMES[cellDate.getDay()];
@@ -1216,8 +1273,11 @@ export function renderOverviewDashboard({
         ? 'Chưa có phiên học nào'
         : `<strong>${count}</strong> phiên học đã hoàn thành`;
 
-      cells.forEach((c) => c.classList.remove('is-selected'));
+      if (selectedCell && selectedCell !== cell) {
+        selectedCell.classList.remove('is-selected');
+      }
       cell.classList.add('is-selected');
+      selectedCell = cell;
 
       if (infoEl) {
         infoEl.innerHTML = `<span class="heatmap-info-date">${formattedDate}:</span> <span class="heatmap-info-count">${countText}</span>`;
@@ -1226,16 +1286,18 @@ export function renderOverviewDashboard({
     });
 
     if (tooltip) {
-      cell.addEventListener('mouseenter', () => {
-        const isFuture = cell.dataset.future === 'true';
-        const dateStr = cell.dataset.date;
-        const count = parseInt(cell.dataset.count, 10) || 0;
+      heatmapGrid.addEventListener('mouseover', (e) => {
+        const cell = e.target.closest('.heatmap-cell');
+        if (!cell || cell === hoveredCell) return;
+        hoveredCell = cell;
 
-        if (isFuture) {
+        if (cell.dataset.future === 'true') {
           tooltip.classList.remove('visible');
           return;
         }
 
+        const dateStr = cell.dataset.date;
+        const count = parseInt(cell.dataset.count, 10) || 0;
         const [y, m, d] = dateStr.split('-').map(Number);
         const cellDate = new Date(y, m - 1, d);
         const dayName = VI_DAY_NAMES[cellDate.getDay()];
@@ -1253,11 +1315,20 @@ export function renderOverviewDashboard({
         tooltip.classList.add('visible');
       });
 
-      cell.addEventListener('mouseleave', () => {
-        tooltip.classList.remove('visible');
+      heatmapGrid.addEventListener('mouseout', (e) => {
+        if (!e.relatedTarget || !heatmapGrid.contains(e.relatedTarget)) {
+          hoveredCell = null;
+          tooltip.classList.remove('visible');
+        } else {
+          const nextCell = e.relatedTarget.closest('.heatmap-cell');
+          if (!nextCell) {
+            hoveredCell = null;
+            tooltip.classList.remove('visible');
+          }
+        }
       });
     }
-  });
+  }
 }
 
 /**
@@ -1266,6 +1337,8 @@ export function renderOverviewDashboard({
 export function renderGroupDashboard({
   group,
   vocabList,
+  vocabByGroup = null,
+  vocabById = null,
   storageData,
   onStartSession,
   onStartSpeedMatch,
@@ -1277,7 +1350,7 @@ export function renderGroupDashboard({
   stopCountdownTimer();
 
   const stage = document.getElementById('main-stage');
-  const groupWords = vocabList.filter((w) => w.group === group);
+  const groupWords = vocabByGroup ? (vocabByGroup.get(group) || []) : vocabList.filter((w) => w.group === group);
 
   let masteredCount = 0;
   let learningCount = 0;
@@ -1294,7 +1367,7 @@ export function renderGroupDashboard({
   const groupWordCount = groupWords.length || generationConfig.words_per_group;
   const dailyGoal = uiConfig.daily_sessions_goal;
   const masteryPercent = groupWords.length > 0 ? Math.round((masteredCount / groupWords.length) * 100) : 0;
-  const reviewInfo = getNextReviewInfo(storageData, group, vocabList);
+  const reviewInfo = getNextReviewInfo(storageData, group, vocabList, SRS_CONFIG.due_lookahead_ms, vocabById);
   const totalDueCount = countDueWords(storageData);
   const todaySessionsCount = storageData.progression.today_sessions_count || 0;
 
@@ -1540,19 +1613,19 @@ export function renderGroupDashboard({
   document.getElementById('btn-start-all-due')?.addEventListener('click', onStartAllDueSession);
   document.getElementById('btn-widget-review-due')?.addEventListener('click', onStartAllDueSession);
 
-  // Bind Audio & Flag
-  stage.querySelectorAll('.audio-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+  // Delegated Audio & Flag handlers on table (2 listeners instead of 60)
+  stage.querySelector('.word-table')?.addEventListener('click', (e) => {
+    const audioBtn = e.target.closest('.audio-btn');
+    if (audioBtn) {
       e.stopPropagation();
-      playPronunciation(btn.dataset.word);
-    });
-  });
-
-  stage.querySelectorAll('.flag-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+      playPronunciation(audioBtn.dataset.word);
+      return;
+    }
+    const flagBtn = e.target.closest('.flag-btn');
+    if (flagBtn) {
       e.stopPropagation();
-      onToggleFlag(btn.dataset.id);
-    });
+      onToggleFlag(flagBtn.dataset.id);
+    }
   });
 }
 
@@ -1651,18 +1724,18 @@ export function renderErrorNotebook({ vocabList, storageData, onStartErrorSessio
   });
   document.getElementById('btn-practice-errors')?.addEventListener('click', onStartErrorSession);
 
-  stage.querySelectorAll('.audio-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+  stage.querySelector('.word-table')?.addEventListener('click', (e) => {
+    const audioBtn = e.target.closest('.audio-btn');
+    if (audioBtn) {
       e.stopPropagation();
-      playPronunciation(btn.dataset.word);
-    });
-  });
-
-  stage.querySelectorAll('.flag-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+      playPronunciation(audioBtn.dataset.word);
+      return;
+    }
+    const flagBtn = e.target.closest('.flag-btn');
+    if (flagBtn) {
       e.stopPropagation();
-      onToggleFlag(btn.dataset.id);
-    });
+      onToggleFlag(flagBtn.dataset.id);
+    }
   });
 }
 
@@ -1670,11 +1743,16 @@ export function renderErrorNotebook({ vocabList, storageData, onStartErrorSessio
  * Dynamic accent color: preserved in monochrome blue palette.
  */
 export function applyStreakAccent(streak) {
-  document.documentElement.classList.remove('streak-high');
-  document.documentElement.style.removeProperty('--accent-color');
-  document.documentElement.style.removeProperty('--accent-hover');
-  document.documentElement.style.removeProperty('--accent-light');
-  document.documentElement.style.removeProperty('--accent-border');
+  const root = document.documentElement;
+  if (root.classList.contains('streak-high')) {
+    root.classList.remove('streak-high');
+  }
+  if (root.style.length > 0) {
+    root.style.removeProperty('--accent-color');
+    root.style.removeProperty('--accent-hover');
+    root.style.removeProperty('--accent-light');
+    root.style.removeProperty('--accent-border');
+  }
 }
 
 /**
@@ -2021,11 +2099,10 @@ export function renderFlashRecallQuestion({
     onToggleFlag();
   });
 
+  cancelPendingAutoAudio();
   // Tự động phát âm từ vựng khi vào câu Flash Recall (trì hoãn 120ms để DOM render mượt mà, không khựng UI)
   if (autoAudio && question.promptWord) {
-    setTimeout(() => {
-      playPronunciation(question.promptWord);
-    }, 120);
+    scheduleAutoAudio(question.promptWord, 120);
   }
 
   let answered = false;
@@ -2393,21 +2470,21 @@ export function renderTcRationale({ question, isCorrect, chosenWord, onContinue,
     });
   });
 
+  cancelPendingAutoAudio();
   // Tự động phát âm từ đáp án đúng khi hiển thị phân tích/đáp án câu TC (trì hoãn 120ms để render mượt mà)
   if (autoAudio && question.correctWord) {
-    setTimeout(() => {
-      playPronunciation(question.correctWord);
-    }, 120);
+    scheduleAutoAudio(question.correctWord, 120);
   }
 
-  // Smooth scroll so explanation starts cleanly in view without clipping top or bottom
-  setTimeout(() => {
+  // Scroll explanation cleanly into view without colliding mid-animation
+  requestAnimationFrame(() => {
     const mainStage = document.getElementById('main-stage');
     if (mainStage && container) {
       const targetScroll = container.offsetTop - 12;
-      mainStage.scrollTo({ top: Math.max(0, targetScroll), behavior: 'smooth' });
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      mainStage.scrollTo({ top: Math.max(0, targetScroll), behavior: prefersReduced ? 'auto' : 'smooth' });
     }
-  }, 50);
+  });
 }
 
 /**
@@ -2588,19 +2665,19 @@ export function renderFlashFeedback({ question, isCorrect = false, chosenWord = 
     });
   });
 
+  cancelPendingAutoAudio();
   if (autoAudio && displayAnswerWord) {
-    setTimeout(() => {
-      playPronunciation(displayAnswerWord);
-    }, 120);
+    scheduleAutoAudio(displayAnswerWord, 120);
   }
 
-  setTimeout(() => {
+  requestAnimationFrame(() => {
     const mainStage = document.getElementById('main-stage');
     if (mainStage && container) {
       const targetScroll = container.offsetTop - 12;
-      mainStage.scrollTo({ top: Math.max(0, targetScroll), behavior: 'smooth' });
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      mainStage.scrollTo({ top: Math.max(0, targetScroll), behavior: prefersReduced ? 'auto' : 'smooth' });
     }
-  }, 50);
+  });
 }
 
 export const renderFlashMistakeFeedback = renderFlashFeedback;
@@ -2993,14 +3070,13 @@ export function renderNewWordPreviewScreen({
   document.getElementById('btn-preview-flag')?.addEventListener('click', onToggleFlag);
 
   if (mainStage) {
-    mainStage.scrollTo({ top: 0, behavior: 'smooth' });
+    mainStage.scrollTop = 0;
   }
 
+  cancelPendingAutoAudio();
   // Tự động phát âm từ mới khi lướt thẻ (trì hoãn 100ms để transition mượt mà)
   if (autoAudio && word.word) {
-    setTimeout(() => {
-      playPronunciation(word.word);
-    }, 100);
+    scheduleAutoAudio(word.word, 100);
   }
 }
 

@@ -15,6 +15,10 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
     rel="stylesheet">
 
+  <!-- Preload critical configuration & vocabulary data to eliminate fetch waterfall -->
+  <link rel="preload" href="scripts/config.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/vocab.jsonl" as="fetch" crossorigin>
+
   <!-- Application Stylesheets -->
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/layout.css">
@@ -254,7 +258,9 @@
 
         <!-- Dynamic Content Stage -->
         <div id="main-stage" class="main-stage">
-          <!-- Rendered dynamically: Dashboard, Session, Summary, or Errors -->
+          <div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-muted);font-size:14px;">
+            Đang nạp dữ liệu từ vựng GRE...
+          </div>
         </div>
       </main>
     </div>
