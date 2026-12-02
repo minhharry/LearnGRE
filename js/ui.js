@@ -440,6 +440,31 @@ export function renderThemeButton(theme) {
 }
 
 /**
+ * Scrolls the sidebar group list vertically so the target group card is centered in view.
+ */
+export function scrollSidebarToGroup(targetGroup) {
+  const container = document.getElementById('groups-list-container');
+  if (!container) return;
+
+  const targetCard =
+    container.querySelector(`.group-item-card[data-group="${targetGroup}"]`) ||
+    container.querySelector('.group-item-card.active');
+  if (!targetCard) return;
+
+  const containerRect = container.getBoundingClientRect();
+  const targetCardRect = targetCard.getBoundingClientRect();
+  if (containerRect.height <= 0 || targetCardRect.height <= 0) return;
+
+  const offsetInsideContainer = targetCardRect.top - containerRect.top;
+  const centeredScrollTop =
+    container.scrollTop +
+    offsetInsideContainer -
+    (container.clientHeight - targetCardRect.height) / 2;
+
+  container.scrollTop = Math.max(0, centeredScrollTop);
+}
+
+/**
  * Renders the 32 Groups in the left sidebar.
  */
 export function renderSidebarGroups({
@@ -451,6 +476,7 @@ export function renderSidebarGroups({
   onSelectGroup,
   searchQuery = '',
   activeOnly = false,
+  scrollToActive = false,
 }) {
   const container = document.getElementById('groups-list-container');
   if (!container) return;
@@ -481,6 +507,9 @@ export function renderSidebarGroups({
       const g = parseInt(card.dataset.group, 10);
       const shouldBeActive = currentView === 'dashboard' && g === currentGroup;
       card.classList.toggle('active', shouldBeActive);
+    }
+    if (scrollToActive) {
+      scrollSidebarToGroup(currentGroup);
     }
     return;
   }
@@ -540,6 +569,10 @@ export function renderSidebarGroups({
   }
 
   container.innerHTML = html;
+
+  if (scrollToActive) {
+    scrollSidebarToGroup(currentGroup);
+  }
 }
 
 let countdownInterval = null;

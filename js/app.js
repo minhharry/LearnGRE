@@ -109,8 +109,8 @@ class AppController {
       return;
     }
 
-    // Render initial view immediately
-    this.renderSidebar();
+    // Render initial view immediately and scroll sidebar to the current active group
+    this.renderSidebar(this.sidebarSearchQuery, { scrollToActive: true });
     this.renderCurrentView();
 
     // Pre-warm distractor index shortly after first paint so initial render stays responsive
@@ -280,6 +280,7 @@ class AppController {
       currentView: this.currentView,
       searchQuery: this.sidebarSearchQuery,
       activeOnly: Boolean(options.activeOnly),
+      scrollToActive: Boolean(options.scrollToActive),
       onSelectGroup: (g) => {
         this.currentGroup = g;
         this.storageData.progression.current_group = g;
@@ -338,7 +339,7 @@ class AppController {
           this.storageData.progression.current_group = g;
           scheduleSaveProgressData(this.storageData);
           this.currentView = 'dashboard';
-          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true });
+          this.renderSidebar(this.sidebarSearchQuery, { activeOnly: true, scrollToActive: true });
           this.renderCurrentView();
         },
         onStartGroupSession: (g) => {
