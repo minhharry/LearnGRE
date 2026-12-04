@@ -759,6 +759,133 @@ function startCountdownTimer(targetTimestamp, onTick, onComplete) {
 }
 
 /**
+ * Builds consistent presentation state for the Next Review dashboard widget
+ * across both initial renders and live timer/visibility updates.
+ */
+function buildNextReviewWidgetState(reviewInfo, group) {
+  if (reviewInfo.status === 'due') {
+    const groupNote = reviewInfo.groupDueCount > 0
+      ? ` (Group ${group} có ${reviewInfo.groupDueCount} từ)`
+      : ` (Group ${group} hiện chưa có từ tới hạn)`;
+    return {
+      countdownVal: 'Đến hạn ôn!',
+      countdownValClass: 'widget-metric-val font-mono text-accent',
+      badgeClass: 'widget-badge badge-due',
+      badgeText: 'Đến hạn ngay',
+      subtextHtml: `Có <strong>${reviewInfo.dueCount} từ</strong> đến hạn ôn toàn hệ thống${groupNote}.`,
+      ctaHtml: `<button id="btn-widget-review-due" class="btn-widget-cta">${ICONS.arrowRight} <span>Ôn tập ngay ${reviewInfo.dueCount} từ tới hạn</span></button>`,
+      stateSignature: `due:${reviewInfo.dueCount}:${reviewInfo.groupDueCount}:${group}`,
+    };
+  }
+
+  if (reviewInfo.status === 'upcoming') {
+    const formattedTarget = formatTargetDateTime(reviewInfo.nearestTimestamp);
+    const groupNote = reviewInfo.nearestGroup === group ? 'Group này' : `Group ${reviewInfo.nearestGroup}`;
+    const earlyNote = reviewInfo.canEarlyReview
+      ? ` &bull; <em>Có ${reviewInfo.earlyReviewCount} từ có thể ôn sớm</em>`
+      : '';
+    return {
+      countdownVal: formatCountdownTime(reviewInfo.nearestTimestamp - Date.now()),
+      countdownValClass: 'widget-metric-val font-mono',
+      badgeClass: 'widget-badge badge-countdown',
+      badgeText: reviewInfo.canEarlyReview ? 'Sắp đến hạn' : 'Đang đếm ngược',
+      subtextHtml: `Hạn ôn tiếp theo: <strong>${formattedTarget}</strong> (${reviewInfo.upcomingWordsCount} từ ${groupNote})${earlyNote}.`,
+      ctaHtml: reviewInfo.canEarlyReview
+        ? `<button id="btn-widget-review-due" class="btn-widget-cta">${ICONS.arrowRight} <span>Ôn sớm ngay ${reviewInfo.earlyReviewCount} từ (trong 15p tới)</span></button>`
+        : '',
+      stateSignature: `upcoming:${reviewInfo.nearestTimestamp}:${reviewInfo.earlyReviewCount}:${reviewInfo.canEarlyReview}:${group}`,
+    };
+  }
+
+  return {
+    countdownVal: '--:--:--',
+    countdownValClass: 'widget-metric-val font-mono',
+    badgeClass: 'widget-badge badge-idle',
+    badgeText: 'Chưa có lịch',
+    subtextHtml: 'Chưa có từ trong chu kỳ SRS. Hãy hoàn thành 1 phiên học.',
+    ctaHtml: '',
+    stateSignature: 'none',
+  };
+}
+
+/**
+ * Synchronizes all visible due-review badges, counts, and CTA buttons in the DOM
+ * so tabs left open update automatically when words cross lookahead or deadline thresholds.
+ */
+export function syncDueReviewDisplays({
+  group,
+  vocabList,
+  vocabById = null,
+  storageData,
+  onStartAllDueSession,
+}) {
+  if (!storageData || !Array.isArray(vocabList)) return;
+
+  const totalDueCount = countDueWords(storageData);
+
+  const sidebarDueBadge = document.getElementById('due-nav-count');
+  if (sidebarDueBadge) {
+    sidebarDueBadge.textContent = totalDueCount;
+    sidebarDueBadge.style.display = totalDueCount > 0 ? 'inline-flex' : 'none';
+  }
+
+  const overviewDueBtn = document.getElementById('btn-overview-all-due');
+  if (overviewDueBtn) {
+    overviewDueBtn.classList.toggle('has-due', totalDueCount > 0);
+    const pill = overviewDueBtn.querySelector('.due-badge-pill');
+    if (pill) {
+      pill.textContent = totalDueCount;
+    }
+  }
+
+  const allDueBtn = document.getElementById('btn-start-all-due');
+  if (allDueBtn) {
+    allDueBtn.classList.toggle('has-due', totalDueCount > 0);
+    const pill = allDueBtn.querySelector('.due-badge-pill');
+    if (pill) {
+      pill.textContent = totalDueCount;
+    }
+  }
+
+  const widgetCard = document.getElementById('widget-next-review');
+  if (!widgetCard) return;
+
+  const reviewInfo = getNextReviewInfo(storageData, group, vocabList, SRS_CONFIG.due_lookahead_ms, vocabById);
+  const widgetState = buildNextReviewWidgetState(reviewInfo, group);
+
+  const valEl = document.getElementById('widget-countdown-val');
+  if (valEl) {
+    valEl.textContent = widgetState.countdownVal;
+    valEl.className = widgetState.countdownValClass;
+  }
+
+  const badgeEl = document.getElementById('widget-review-badge');
+  if (badgeEl) {
+    badgeEl.className = widgetState.badgeClass;
+    badgeEl.textContent = widgetState.badgeText;
+  }
+
+  const subtextEl = document.getElementById('widget-countdown-subtext');
+  if (subtextEl && subtextEl.dataset.stateSignature !== widgetState.stateSignature) {
+    subtextEl.dataset.stateSignature = widgetState.stateSignature;
+    subtextEl.innerHTML = widgetState.subtextHtml;
+  }
+
+  const ctaEl = document.getElementById('widget-cta-container');
+  if (ctaEl && ctaEl.dataset.stateSignature !== widgetState.stateSignature) {
+    ctaEl.dataset.stateSignature = widgetState.stateSignature;
+    ctaEl.innerHTML = widgetState.ctaHtml;
+    if (widgetState.ctaHtml && typeof onStartAllDueSession === 'function') {
+      document.getElementById('btn-widget-review-due')?.addEventListener('click', onStartAllDueSession);
+    }
+  }
+
+  if (reviewInfo.status !== 'upcoming') {
+    stopCountdownTimer();
+  }
+}
+
+/**
  * Renders the Comprehensive System Dashboard with Aggregated Metrics,
  * Leitner SRS Distribution, 32 Groups Matrix, and GitHub-like Activity Heatmap.
  */
@@ -1403,34 +1530,7 @@ export function renderGroupDashboard({
   const reviewInfo = getNextReviewInfo(storageData, group, vocabList, SRS_CONFIG.due_lookahead_ms, vocabById);
   const totalDueCount = countDueWords(storageData);
   const todaySessionsCount = storageData.progression.today_sessions_count || 0;
-
-  // Render initial countdown widget state
-  let countdownInitialVal = '--:--:--';
-  let countdownValClass = 'widget-metric-val font-mono';
-  let badgeClass = 'widget-badge badge-idle';
-  let badgeText = 'Chưa có lịch';
-  let subtextHtml = 'Chưa có từ trong chu kỳ SRS. Hãy hoàn thành 1 phiên học.';
-
-  if (reviewInfo.status === 'due') {
-    countdownInitialVal = 'Đến hạn ôn!';
-    countdownValClass = 'widget-metric-val font-mono text-accent';
-    badgeClass = 'widget-badge badge-due';
-    badgeText = 'Đến hạn ngay';
-    const gNote = reviewInfo.groupDueCount > 0
-      ? ` (Group ${group} có ${reviewInfo.groupDueCount} từ)`
-      : ` (Group ${group} hiện chưa có từ tới hạn)`;
-    subtextHtml = `Có <strong>${reviewInfo.dueCount} từ</strong> đến hạn ôn toàn hệ thống${gNote}.`;
-  } else if (reviewInfo.status === 'upcoming') {
-    countdownInitialVal = formatCountdownTime(reviewInfo.nearestTimestamp - Date.now());
-    badgeClass = 'widget-badge badge-countdown';
-    badgeText = reviewInfo.canEarlyReview ? 'Sắp đến hạn' : 'Đang đếm ngược';
-    const formattedTarget = formatTargetDateTime(reviewInfo.nearestTimestamp);
-    const gNote = reviewInfo.nearestGroup === group ? 'Group này' : `Group ${reviewInfo.nearestGroup}`;
-    const earlyNote = reviewInfo.canEarlyReview
-      ? ` &bull; <em>Có ${reviewInfo.earlyReviewCount} từ có thể ôn sớm</em>`
-      : '';
-    subtextHtml = `Hạn ôn tiếp theo: <strong>${formattedTarget}</strong> (${reviewInfo.upcomingWordsCount} từ ${gNote})${earlyNote}.`;
-  }
+  const widgetState = buildNextReviewWidgetState(reviewInfo, group);
 
   stage.innerHTML = `
     <div class="dashboard-container animate-fade-in">
@@ -1486,22 +1586,16 @@ export function renderGroupDashboard({
               ${ICONS.clock}
               <span>Lần ôn tiếp theo</span>
             </div>
-            <span class="${badgeClass}" id="widget-review-badge">${badgeText}</span>
+            <span class="${widgetState.badgeClass}" id="widget-review-badge">${widgetState.badgeText}</span>
           </div>
           <div class="widget-body">
-            <div class="${countdownValClass}" id="widget-countdown-val">${countdownInitialVal}</div>
+            <div class="${widgetState.countdownValClass}" id="widget-countdown-val">${widgetState.countdownVal}</div>
           </div>
-          <div class="widget-info-row" id="widget-countdown-subtext">
-            ${subtextHtml}
+          <div class="widget-info-row" id="widget-countdown-subtext" data-state-signature="${escapeHtml(widgetState.stateSignature)}">
+            ${widgetState.subtextHtml}
           </div>
-          <div class="widget-cta-row" id="widget-cta-container">
-            ${
-              reviewInfo.status === 'due'
-                ? `<button id="btn-widget-review-due" class="btn-widget-cta">${ICONS.arrowRight} <span>Ôn tập ngay ${reviewInfo.dueCount} từ tới hạn</span></button>`
-                : reviewInfo.canEarlyReview
-                ? `<button id="btn-widget-review-due" class="btn-widget-cta">${ICONS.arrowRight} <span>Ôn sớm ngay ${reviewInfo.earlyReviewCount} từ (trong 15p tới)</span></button>`
-                : ''
-            }
+          <div class="widget-cta-row" id="widget-cta-container" data-state-signature="${escapeHtml(widgetState.stateSignature)}">
+            ${widgetState.ctaHtml}
           </div>
         </div>
 
@@ -1593,6 +1687,7 @@ export function renderGroupDashboard({
 
   // Start live countdown timer if review is upcoming
   if (reviewInfo.status === 'upcoming') {
+    let lastSyncedDueCount = totalDueCount;
     startCountdownTimer(
       reviewInfo.nearestTimestamp,
       (remainingMs) => {
@@ -1600,39 +1695,26 @@ export function renderGroupDashboard({
         if (valEl) {
           valEl.textContent = formatCountdownTime(remainingMs);
         }
+        const currentDueCount = countDueWords(storageData);
+        if (currentDueCount !== lastSyncedDueCount) {
+          lastSyncedDueCount = currentDueCount;
+          syncDueReviewDisplays({
+            group,
+            vocabList,
+            vocabById,
+            storageData,
+            onStartAllDueSession,
+          });
+        }
       },
       () => {
-        const valEl = document.getElementById('widget-countdown-val');
-        const badgeEl = document.getElementById('widget-review-badge');
-        const subtextEl = document.getElementById('widget-countdown-subtext');
-        const ctaEl = document.getElementById('widget-cta-container');
-        if (valEl) {
-          valEl.textContent = 'Đến hạn ôn!';
-          valEl.className = 'widget-metric-val font-mono text-accent';
-        }
-        if (badgeEl) {
-          badgeEl.className = 'widget-badge badge-due';
-          badgeEl.textContent = 'Đến hạn ngay';
-        }
-        if (subtextEl) {
-          subtextEl.innerHTML = 'Có từ đã đến hạn ôn tập ngay bây giờ.';
-        }
-        if (ctaEl) {
-          ctaEl.innerHTML = `
-            <button id="btn-widget-review-due" class="btn-widget-cta">
-              ${ICONS.arrowRight} <span>Ôn tập ngay các từ tới hạn</span>
-            </button>
-          `;
-          document.getElementById('btn-widget-review-due')?.addEventListener('click', onStartAllDueSession);
-        }
-        const allDueBtn = document.getElementById('btn-start-all-due');
-        if (allDueBtn) {
-          allDueBtn.classList.add('has-due');
-          const pill = allDueBtn.querySelector('.due-badge-pill');
-          if (pill) {
-            pill.textContent = countDueWords(storageData);
-          }
-        }
+        syncDueReviewDisplays({
+          group,
+          vocabList,
+          vocabById,
+          storageData,
+          onStartAllDueSession,
+        });
       }
     );
   }

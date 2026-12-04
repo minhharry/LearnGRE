@@ -49,6 +49,7 @@ import {
   renderThemeButton,
   renderAudioButton,
   stopCountdownTimer,
+  syncDueReviewDisplays,
   showToast,
   renderNewWordPreviewScreen,
   updateSpeechPreferences,
@@ -78,6 +79,7 @@ class AppController {
     this.previewWordList = [];
     this.currentPreviewIndex = 0;
     this.sidebarSearchQuery = '';
+    this.dueRefreshTimerId = null;
   }
 
   async init() {
@@ -112,6 +114,7 @@ class AppController {
     // Render initial view immediately and scroll sidebar to the current active group
     this.renderSidebar(this.sidebarSearchQuery, { scrollToActive: true });
     this.renderCurrentView();
+    this.startDueRefreshLoop();
 
     // Pre-warm distractor index shortly after first paint so initial render stays responsive
     setTimeout(() => {
@@ -804,10 +807,47 @@ class AppController {
     scheduleSaveProgressData(this.storageData);
   }
 
+  refreshDueIndicators() {
+    if (this.currentView === 'session' || this.vocabList.length === 0) {
+      return;
+    }
+    syncDueReviewDisplays({
+      group: this.currentGroup,
+      vocabList: this.vocabList,
+      vocabById: this.vocabById,
+      storageData: this.storageData,
+      onStartAllDueSession: () => this.handleStartAllDueSession(),
+    });
+  }
+
+  startDueRefreshLoop() {
+    if (this.dueRefreshTimerId !== null) {
+      clearInterval(this.dueRefreshTimerId);
+      this.dueRefreshTimerId = null;
+    }
+    const refreshIntervalMs = uiConfig.due_refresh_interval_ms;
+    if (refreshIntervalMs > 0) {
+      this.dueRefreshTimerId = setInterval(() => {
+        if (!document.hidden) {
+          this.refreshDueIndicators();
+        }
+      }, refreshIntervalMs);
+    }
+  }
+
   /**
    * Binds Unified Mouseless Keyboard Navigation.
    */
   bindGlobalEvents() {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.refreshDueIndicators();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      this.refreshDueIndicators();
+    });
     // Mode Switcher buttons
     document.getElementById('mode-guided-btn')?.addEventListener('click', () => {
       this.storageData.ui_prefs.study_mode = 'guided';

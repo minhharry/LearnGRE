@@ -65,6 +65,7 @@
     "summary_high_accuracy_threshold": 80,
     "streak_highlight_threshold": 5,
     "toast_duration_ms": 3200,
+    "due_refresh_interval_ms": 15000,
     "speed_match_correct_flash_ms": 300,
     "speed_match_error_shake_ms": 200,
     "speed_match_complete_delay_ms": 550,
