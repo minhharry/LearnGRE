@@ -34,6 +34,7 @@ function createDefaultUiPrefs() {
     question_modes: {
       flash_recall: defaultModes.flash_recall !== false,
       reverse_flash_recall: defaultModes.reverse_flash_recall !== false,
+      blind_recall: defaultModes.blind_recall !== false,
       text_completion: defaultModes.text_completion !== false,
       speed_match: defaultModes.speed_match !== false,
     },
@@ -429,19 +430,18 @@ export function getQuestionModesSummary(questionModes) {
   if (!questionModes) return 'Mặc định (Tất cả)';
   const flash = questionModes.flash_recall !== false;
   const rev = questionModes.reverse_flash_recall !== false;
+  const blind = questionModes.blind_recall !== false;
   const tc = questionModes.text_completion !== false;
   const speed = questionModes.speed_match !== false;
 
-  const count = [flash, rev, tc, speed].filter(Boolean).length;
-  if (flash && rev && tc && speed) return 'Tất cả (4/4)';
-  if (flash && rev && tc && !speed) return '3 dạng trắc nghiệm';
-  if (flash && !rev && !tc) return speed ? 'Flash Recall & Ghép từ' : 'Chỉ Flash Recall';
-  if (!flash && rev && !tc) return speed ? 'Reverse Flash & Ghép từ' : 'Chỉ Reverse Flash';
-  if (!flash && !rev && tc) return speed ? 'Text Completion & Ghép từ' : 'Chỉ Text Completion';
-  if (flash && rev && !tc) return speed ? 'Flash, Reverse & Ghép từ' : 'Flash & Reverse Flash';
-  if (flash && !rev && tc) return speed ? 'Flash, TC & Ghép từ' : 'Flash & Text Completion';
-  if (!flash && rev && tc) return speed ? 'Reverse, TC & Ghép từ' : 'Reverse & Text Completion';
+  const count = [flash, rev, blind, tc, speed].filter(Boolean).length;
+  if (flash && rev && blind && tc && speed) return 'Tất cả (5/5)';
+  if (flash && rev && blind && tc && !speed) return '4 dạng trắc nghiệm/nhớ';
+  if (!flash && !rev && blind && !tc) return speed ? 'Blind Recall & Ghép từ' : 'Chỉ Blind Recall';
+  if (flash && !rev && !blind && !tc) return speed ? 'Flash Recall & Ghép từ' : 'Chỉ Flash Recall';
+  if (!flash && rev && !blind && !tc) return speed ? 'Reverse Flash & Ghép từ' : 'Chỉ Reverse Flash';
+  if (!flash && !rev && !blind && tc) return speed ? 'Text Completion & Ghép từ' : 'Chỉ Text Completion';
 
-  return `${count}/4 dạng`;
+  return `${count}/5 dạng`;
 }
 

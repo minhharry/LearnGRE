@@ -41,6 +41,7 @@ import {
   renderSpeedMatchQuestion,
   renderFlashRecallQuestion,
   renderReverseFlashRecallQuestion,
+  renderBlindRecallQuestion,
   renderTcQuestion,
   renderTcRationale,
   renderFlashFeedback,
@@ -75,6 +76,8 @@ class AppController {
     this.currentView = 'dashboard'; // 'dashboard' (default) | 'overview' | 'session' | 'errors'
     this.questionStartTime = 0;
     this.isWaitingForContinue = false;
+    this.blindRecallRevealed = false;
+    this.blindRecallRevealElapsedMs = 0;
     this.isPreviewingNewWords = false;
     this.previewWordList = [];
     this.currentPreviewIndex = 0;
@@ -716,6 +719,29 @@ class AppController {
           });
         },
       });
+    } else if (question.type === 'BLIND_RECALL') {
+      this.blindRecallRevealed = false;
+      this.blindRecallRevealElapsedMs = 0;
+      renderBlindRecallQuestion({
+        question,
+        isFlagged,
+        autoAudio: this.storageData.ui_prefs.auto_audio !== false,
+        onToggleFlag: () => this.toggleCurrentQuestionWordFlag(),
+        onReveal: () => {
+          this.blindRecallRevealed = true;
+          this.blindRecallRevealElapsedMs = Date.now() - this.questionStartTime;
+        },
+        onSelfGrade: ({ isCorrect }) => {
+          const elapsed = this.blindRecallRevealElapsedMs || (Date.now() - this.questionStartTime);
+          this.handleQuestionAnswer({
+            isCorrect,
+            responseTimeMs: elapsed,
+            questionType: 'BLIND_RECALL',
+            sentenceText: '',
+          });
+          this.advanceToNextQuestion();
+        },
+      });
     } else if (question.type === 'TC') {
       renderTcQuestion({
         question,
@@ -977,17 +1003,19 @@ class AppController {
     const handleModeCheckboxChange = (e) => {
       const flashCb = document.getElementById('setting-mode-flash');
       const revCb = document.getElementById('setting-mode-reverse-flash');
+      const blindCb = document.getElementById('setting-mode-blind-recall');
       const tcCb = document.getElementById('setting-mode-tc');
       const speedCb = document.getElementById('setting-mode-speed-match');
 
       const flash = flashCb ? flashCb.checked : true;
       const rev = revCb ? revCb.checked : true;
+      const blind = blindCb ? blindCb.checked : true;
       const tc = tcCb ? tcCb.checked : true;
       const speed = speedCb ? speedCb.checked : true;
 
-      // Ensure at least one core multiple-choice mode is selected
-      if (!flash && !rev && !tc) {
-        showToast('Cần duy trì ít nhất 1 dạng câu hỏi trắc nghiệm!', 'error');
+      // Ensure at least one core recall/multiple-choice mode is selected
+      if (!flash && !rev && !blind && !tc) {
+        showToast('Cần duy trì ít nhất 1 dạng câu hỏi ôn tập!', 'error');
         if (e && e.target) {
           e.target.checked = true;
         }
@@ -997,6 +1025,7 @@ class AppController {
       this.storageData.ui_prefs.question_modes = {
         flash_recall: flash,
         reverse_flash_recall: rev,
+        blind_recall: blind,
         text_completion: tc,
         speed_match: speed,
       };
@@ -1008,6 +1037,7 @@ class AppController {
 
     document.getElementById('setting-mode-flash')?.addEventListener('change', handleModeCheckboxChange);
     document.getElementById('setting-mode-reverse-flash')?.addEventListener('change', handleModeCheckboxChange);
+    document.getElementById('setting-mode-blind-recall')?.addEventListener('change', handleModeCheckboxChange);
     document.getElementById('setting-mode-tc')?.addEventListener('change', handleModeCheckboxChange);
     document.getElementById('setting-mode-speed-match')?.addEventListener('change', handleModeCheckboxChange);
 
@@ -1015,13 +1045,15 @@ class AppController {
     document.querySelectorAll('.preset-pill-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const preset = btn.dataset.preset;
-        let newModes = { flash_recall: true, reverse_flash_recall: true, text_completion: true, speed_match: true };
-        if (preset === 'flash_only') {
-          newModes = { flash_recall: true, reverse_flash_recall: false, text_completion: false, speed_match: false };
+        let newModes = { flash_recall: true, reverse_flash_recall: true, blind_recall: true, text_completion: true, speed_match: true };
+        if (preset === 'blind_only') {
+          newModes = { flash_recall: false, reverse_flash_recall: false, blind_recall: true, text_completion: false, speed_match: false };
+        } else if (preset === 'flash_only') {
+          newModes = { flash_recall: true, reverse_flash_recall: false, blind_recall: false, text_completion: false, speed_match: false };
         } else if (preset === 'tc_only') {
-          newModes = { flash_recall: false, reverse_flash_recall: false, text_completion: true, speed_match: false };
+          newModes = { flash_recall: false, reverse_flash_recall: false, blind_recall: false, text_completion: true, speed_match: false };
         } else if (preset === 'vocab_only') {
-          newModes = { flash_recall: true, reverse_flash_recall: true, text_completion: false, speed_match: true };
+          newModes = { flash_recall: true, reverse_flash_recall: true, blind_recall: false, text_completion: false, speed_match: true };
         }
 
         this.storageData.ui_prefs.question_modes = newModes;
@@ -1029,10 +1061,12 @@ class AppController {
 
         const flashCb = document.getElementById('setting-mode-flash');
         const revCb = document.getElementById('setting-mode-reverse-flash');
+        const blindCb = document.getElementById('setting-mode-blind-recall');
         const tcCb = document.getElementById('setting-mode-tc');
         const speedCb = document.getElementById('setting-mode-speed-match');
         if (flashCb) flashCb.checked = newModes.flash_recall;
         if (revCb) revCb.checked = newModes.reverse_flash_recall;
+        if (blindCb) blindCb.checked = newModes.blind_recall;
         if (tcCb) tcCb.checked = newModes.text_completion;
         if (speedCb) speedCb.checked = newModes.speed_match;
 
@@ -1356,6 +1390,15 @@ class AppController {
           return;
         }
 
+        // Blind Recall: Space/Enter reveals answer before grading; 1/2 grades after reveal
+        if (q.type === 'BLIND_RECALL' && (e.key === ' ' || e.key === 'Enter')) {
+          if (!this.blindRecallRevealed) {
+            e.preventDefault();
+            if (window.__blindRecallReveal) window.__blindRecallReveal();
+          }
+          return;
+        }
+
         // Key P: Pronunciation
         if (e.key === 'p' || e.key === 'P') {
           e.preventDefault();
@@ -1380,6 +1423,10 @@ class AppController {
           e.preventDefault();
           if (q.type === 'SPEED_MATCH') {
             if (window.__speedMatchTrigger) window.__speedMatchTrigger(e.key);
+          } else if (q.type === 'BLIND_RECALL') {
+            if (this.blindRecallRevealed && (e.key === '1' || e.key === '2')) {
+              if (window.__blindRecallGrade) window.__blindRecallGrade(e.key);
+            }
           } else {
             if (window.__choiceOptionTrigger) window.__choiceOptionTrigger(e.key);
           }
@@ -1567,6 +1614,7 @@ class AppController {
       this.storageData.ui_prefs.question_modes = {
         flash_recall: defaultModes.flash_recall !== false,
         reverse_flash_recall: defaultModes.reverse_flash_recall !== false,
+        blind_recall: defaultModes.blind_recall !== false,
         text_completion: defaultModes.text_completion !== false,
         speed_match: defaultModes.speed_match !== false,
       };
@@ -1575,11 +1623,13 @@ class AppController {
     const modes = this.storageData.ui_prefs.question_modes;
     const flashCb = document.getElementById('setting-mode-flash');
     const revCb = document.getElementById('setting-mode-reverse-flash');
+    const blindCb = document.getElementById('setting-mode-blind-recall');
     const tcCb = document.getElementById('setting-mode-tc');
     const speedCb = document.getElementById('setting-mode-speed-match');
 
     if (flashCb) flashCb.checked = modes.flash_recall !== false;
     if (revCb) revCb.checked = modes.reverse_flash_recall !== false;
+    if (blindCb) blindCb.checked = modes.blind_recall !== false;
     if (tcCb) tcCb.checked = modes.text_completion !== false;
     if (speedCb) speedCb.checked = modes.speed_match !== false;
 
@@ -1594,12 +1644,14 @@ class AppController {
     const modes = this.storageData.ui_prefs.question_modes || {};
     const flash = modes.flash_recall !== false;
     const rev = modes.reverse_flash_recall !== false;
+    const blind = modes.blind_recall !== false;
     const tc = modes.text_completion !== false;
     const speed = modes.speed_match !== false;
 
     // Highlight card active state
     document.getElementById('card-mode-flash')?.classList.toggle('selected', flash);
     document.getElementById('card-mode-reverse-flash')?.classList.toggle('selected', rev);
+    document.getElementById('card-mode-blind-recall')?.classList.toggle('selected', blind);
     document.getElementById('card-mode-tc')?.classList.toggle('selected', tc);
     document.getElementById('card-mode-speed-match')?.classList.toggle('selected', speed);
 
@@ -1608,13 +1660,15 @@ class AppController {
       const p = btn.dataset.preset;
       let isActive = false;
       if (p === 'all') {
-        isActive = flash && rev && tc && speed;
+        isActive = flash && rev && blind && tc && speed;
+      } else if (p === 'blind_only') {
+        isActive = !flash && !rev && blind && !tc && !speed;
       } else if (p === 'flash_only') {
-        isActive = flash && !rev && !tc && !speed;
+        isActive = flash && !rev && !blind && !tc && !speed;
       } else if (p === 'tc_only') {
-        isActive = !flash && !rev && tc && !speed;
+        isActive = !flash && !rev && !blind && tc && !speed;
       } else if (p === 'vocab_only') {
-        isActive = flash && rev && !tc && speed;
+        isActive = flash && rev && !blind && !tc && speed;
       }
       btn.classList.toggle('active', isActive);
     });
@@ -1622,8 +1676,8 @@ class AppController {
     // Update modal summary text
     const summaryEl = document.getElementById('question-settings-summary-text');
     if (summaryEl) {
-      const activeCount = [flash, rev, tc, speed].filter(Boolean).length;
-      summaryEl.textContent = `Đang bật: ${activeCount}/4 dạng (${getQuestionModesSummary(modes)})`;
+      const activeCount = [flash, rev, blind, tc, speed].filter(Boolean).length;
+      summaryEl.textContent = `Đang bật: ${activeCount}/5 dạng (${getQuestionModesSummary(modes)})`;
     }
 
     // Update dashboard pill text if currently visible

@@ -305,7 +305,7 @@
             <tr>
               <td><span class="keycap">1</span> - <span class="keycap">4</span></td>
               <td>Chọn đáp án tức thời trong câu <strong>Flash Recall</strong> và <strong>Text Completion</strong> (chấm
-                điểm không cần bấm Submit).</td>
+                điểm không cần bấm Submit). Trong <strong>Blind Recall</strong>: phím <span class="keycap">1</span> (Quên / Mơ hồ), <span class="keycap">2</span> (Nhớ chắc).</td>
             </tr>
             <tr>
               <td><span class="keycap">1</span> - <span class="keycap">4</span> & <span class="keycap">Q</span> <span
@@ -319,7 +319,7 @@
             </tr>
             <tr>
               <td><span class="keycap">Space</span> hoặc <span class="keycap">Enter</span></td>
-              <td>Chuyển sang câu hỏi tiếp theo sau khi hiển thị bảng giải thích rationale, chuyển thẻ <strong>Flashcard từ mới</strong>, hoặc bấm <span class="keycap">Space</span> để bắt đầu phiên học trên Group Dashboard.</td>
+              <td>Chuyển sang câu hỏi tiếp theo sau khi hiển thị bảng giải thích rationale, lật đáp án trong <strong>Blind Recall</strong>, chuyển thẻ <strong>Flashcard từ mới</strong>, hoặc bấm <span class="keycap">Space</span> để bắt đầu phiên học trên Group Dashboard.</td>
             </tr>
             <tr>
               <td><span class="keycap">M</span></td>
@@ -582,6 +582,7 @@
           </div>
           <div class="preset-pill-group">
             <button type="button" class="preset-pill-btn" data-preset="all">Tất cả (Mặc định)</button>
+            <button type="button" class="preset-pill-btn" data-preset="blind_only">Chỉ Blind Recall</button>
             <button type="button" class="preset-pill-btn" data-preset="flash_only">Chỉ Flash Recall</button>
             <button type="button" class="preset-pill-btn" data-preset="tc_only">Chỉ Text Completion</button>
             <button type="button" class="preset-pill-btn" data-preset="vocab_only">Flash & Reverse (Từ vựng)</button>
@@ -618,6 +619,22 @@
               </div>
               <div class="mode-card-desc">
                 Hiển thị định nghĩa / giải nghĩa tiếng Việt, chọn từ tiếng Anh tương ứng. Rèn luyện phản xạ gợi nhớ từ hai chiều.
+              </div>
+            </div>
+          </label>
+
+          <!-- Card 3: Blind Recall -->
+          <label class="mode-setting-card" id="card-mode-blind-recall" for="setting-mode-blind-recall">
+            <div class="mode-card-checkbox-col">
+              <input type="checkbox" id="setting-mode-blind-recall" class="mode-checkbox">
+            </div>
+            <div class="mode-card-content">
+              <div class="mode-card-header">
+                <span class="mode-card-title">Blind Recall (Tự nhớ không đáp án)</span>
+                <span class="mode-badge badge-primary">Chống Answer Leak</span>
+              </div>
+              <div class="mode-card-desc">
+                Chỉ hiển thị từ tiếng Anh, tự nhẩm nghĩa rồi bấm Space để lật đáp án và tự chấm (1: Quên, 2: Nhớ chắc). Loại bỏ hoàn toàn đoán mò theo phương án.
               </div>
             </div>
           </label>

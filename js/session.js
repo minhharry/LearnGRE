@@ -515,6 +515,20 @@ export class SessionManager {
   }
 
   /**
+   * Creates a Blind Recall question (active recall without multiple-choice options).
+   */
+  createBlindRecallQuestion(word) {
+    return {
+      type: 'BLIND_RECALL',
+      targetId: word.id,
+      targetWord: word,
+      promptWord: word.word,
+      pos: word.pos,
+      example: this.getWordExample(word),
+    };
+  }
+
+  /**
    * Returns enabled multiple-choice question types configured in user settings.
    * Guaranteed to return at least 1 type.
    */
@@ -523,8 +537,9 @@ export class SessionManager {
     const types = [];
     if (modes.flash_recall !== false) types.push('FLASH');
     if (modes.reverse_flash_recall !== false) types.push('REVERSE_FLASH');
+    if (modes.blind_recall !== false) types.push('BLIND_RECALL');
     if (modes.text_completion !== false) types.push('TC');
-    return types.length > 0 ? types : ['FLASH', 'REVERSE_FLASH', 'TC'];
+    return types.length > 0 ? types : ['FLASH', 'REVERSE_FLASH', 'BLIND_RECALL', 'TC'];
   }
 
   /**
@@ -551,6 +566,8 @@ export class SessionManager {
       return this.createTcQuestion(word);
     } else if (chosenType === 'REVERSE_FLASH') {
       return this.createReverseFlashRecallQuestion(word);
+    } else if (chosenType === 'BLIND_RECALL') {
+      return this.createBlindRecallQuestion(word);
     } else {
       return this.createFlashRecallQuestion(word);
     }

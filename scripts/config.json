@@ -44,6 +44,7 @@
     "question_modes_default": {
       "flash_recall": true,
       "reverse_flash_recall": true,
+      "blind_recall": true,
       "text_completion": true,
       "speed_match": true
     }

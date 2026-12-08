@@ -2261,6 +2261,150 @@ export function renderFlashRecallQuestion({
 }
 
 /**
+ * Renders Blind Recall question screen (active recall without multiple-choice options).
+ */
+export function renderBlindRecallQuestion({
+  question,
+  isFlagged,
+  onToggleFlag,
+  onReveal,
+  onSelfGrade,
+  autoAudio = true,
+}) {
+  const stage = document.getElementById('main-stage');
+  const wordObj = question.targetWord || {};
+  const viGloss = wordObj.vi_gloss || '';
+  const enDefs = Array.isArray(wordObj.definitions) ? wordObj.definitions : [];
+  const mnemonic = wordObj.mnemonic || '';
+  const example = question.example || wordObj.example || null;
+
+  const enDefsHtml = enDefs.length > 0
+    ? `<ul class="blind-recall-en-defs">${enDefs.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul>`
+    : '';
+
+  const mnemonicHtml = mnemonic
+    ? `
+      <div class="rationale-mnemonic-box">
+        <div class="rationale-mnemonic-label">
+          <span>Mẹo nhớ từ "${escapeHtml(question.promptWord)}":</span>
+        </div>
+        <div class="rationale-mnemonic-text">${escapeHtml(mnemonic)}</div>
+      </div>
+    `
+    : '';
+
+  const relationsHtml = renderWordRelationsHtml(wordObj);
+
+  const exampleHtml = example && example.sentence
+    ? `
+      <div class="rationale-example-box">
+        <div class="rationale-example-label">
+          <span>Ví dụ ngữ cảnh GRE:</span>
+          ${example.domain ? `<span class="domain-pill">${escapeHtml(example.domain)}</span>` : ''}
+        </div>
+        <div class="rationale-example-sentence">${example.sentence}</div>
+        ${example.translation ? `<div class="rationale-example-trans">${escapeHtml(example.translation)}</div>` : ''}
+      </div>
+    `
+    : '';
+
+  stage.innerHTML = `
+    <div class="question-viewport animate-fade-in">
+      <div class="question-card">
+        <div class="question-card-meta">
+          <span class="question-domain-tag">${wordObj.group ? `Group ${wordObj.group} - ` : ''}Blind Recall</span>
+          <div class="question-card-actions">
+            <button id="btn-blind-audio" class="action-chip-btn" title="Phát âm (P)">
+              ${ICONS.audio} <span>Nghe (P)</span>
+            </button>
+            <button id="btn-blind-flag" class="action-chip-btn ${isFlagged ? 'flagged' : ''}" title="Ghi vào Sổ tay câu sai (S)">
+              ${ICONS.flag} <span>${isFlagged ? 'Đã ghim (S)' : 'Ghim (S)'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flash-prompt-container">
+          ${question.pos ? `<div class="flash-pos-pill">${escapeHtml(question.pos)}</div>` : ''}
+          <div class="flash-target-word">
+            <span>${escapeHtml(question.promptWord)}</span>
+          </div>
+        </div>
+
+        <div id="blind-reveal-prompt" class="blind-recall-reveal-wrap">
+          <div class="blind-recall-hint">Tự nhớ nghĩa của từ trong đầu trước khi lật đáp án</div>
+          <button type="button" id="btn-blind-reveal" class="btn-primary blind-recall-reveal-btn">
+            <span>Hiện đáp án</span>
+            <span class="keycap">Space</span>
+          </button>
+        </div>
+
+        <div id="blind-answer-panel" class="blind-recall-answer-panel hidden">
+          <div class="blind-recall-meaning-box">
+            ${viGloss ? `<div class="blind-recall-vi">${escapeHtml(viGloss)}</div>` : ''}
+            ${enDefsHtml}
+          </div>
+          ${mnemonicHtml}
+          ${relationsHtml}
+          ${exampleHtml}
+          <div class="blind-recall-grade-bar">
+            <button type="button" id="btn-blind-forgot" class="blind-grade-btn grade-forgot" data-grade="1">
+              <span class="keycap">1</span>
+              <span>Quên / Mơ hồ</span>
+            </button>
+            <button type="button" id="btn-blind-remembered" class="blind-grade-btn grade-remembered" data-grade="2">
+              <span class="keycap">2</span>
+              <span>Nhớ chắc</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-blind-audio')?.addEventListener('click', () => {
+    playPronunciation(question.promptWord);
+  });
+  document.getElementById('btn-blind-flag')?.addEventListener('click', () => {
+    onToggleFlag();
+  });
+
+  cancelPendingAutoAudio();
+  if (autoAudio && question.promptWord) {
+    scheduleAutoAudio(question.promptWord, 120);
+  }
+
+  let revealed = false;
+  let graded = false;
+
+  const triggerReveal = () => {
+    if (revealed) return;
+    revealed = true;
+    const promptEl = document.getElementById('blind-reveal-prompt');
+    const panelEl = document.getElementById('blind-answer-panel');
+    if (promptEl) promptEl.classList.add('hidden');
+    if (panelEl) {
+      panelEl.classList.remove('hidden');
+      panelEl.classList.add('animate-fade-in');
+    }
+    if (onReveal) onReveal();
+  };
+
+  const triggerGrade = (gradeKey) => {
+    if (!revealed || graded) return;
+    graded = true;
+    const isCorrect = gradeKey === '2';
+    if (onSelfGrade) onSelfGrade({ isCorrect });
+  };
+
+  document.getElementById('btn-blind-reveal')?.addEventListener('click', triggerReveal);
+  document.getElementById('btn-blind-forgot')?.addEventListener('click', () => triggerGrade('1'));
+  document.getElementById('btn-blind-remembered')?.addEventListener('click', () => triggerGrade('2'));
+
+  window.__blindRecallReveal = triggerReveal;
+  window.__blindRecallGrade = triggerGrade;
+}
+
+/**
  * Renders Reverse Flash Recall question screen.
  * Shows meaning of the word in prompt, 1-4 options are words.
  */
