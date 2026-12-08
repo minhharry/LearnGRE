@@ -3138,6 +3138,11 @@
 /* --------------------------------------------------------------------------
    Question Type: Blind Recall (Self-Graded Flip Card)
    -------------------------------------------------------------------------- */
+.blind-recall-reveal-wrap.hidden,
+.blind-recall-answer-panel.hidden {
+  display: none;
+}
+
 .blind-recall-reveal-wrap {
   display: flex;
   flex-direction: column;
